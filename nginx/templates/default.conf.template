@@ -1,0 +1,89 @@
+# Rendered by the nginx image's envsubst step: only ${APP_DOMAIN} and ${AUTH_DOMAIN}
+# are replaced; nginx's own $variables are left alone.
+
+# ---- HTTP: Let's Encrypt challenges + redirect to HTTPS -------------------
+server {
+    listen 80;
+    server_name ${APP_DOMAIN} ${AUTH_DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ---- App: Vue SPA + API ----------------------------------------------------
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${APP_DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${APP_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${APP_DOMAIN}/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    client_max_body_size 1m;
+
+    root /usr/share/nginx/html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location /api/ {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Video streaming: pass bytes through as they arrive
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    # Screenshots. The API checks the signed URL, then hands the file to nginx
+    # with X-Accel-Redirect; this location is unreachable from outside.
+    location /internal-media/ {
+        internal;
+        alias /data/media/;
+        expires 7d;
+    }
+}
+
+# ---- Keycloak ----------------------------------------------------------------
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${AUTH_DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${APP_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${APP_DOMAIN}/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        proxy_pass http://keycloak:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+    }
+
+    # Keycloak's health/metrics endpoints stay internal
+    location /health { return 404; }
+    location /metrics { return 404; }
+}

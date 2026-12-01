@@ -1,0 +1,40 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+TagKind = Literal["topic", "person", "place", "landmark", "event", "period", "other"]
+
+
+class IngestIn(BaseModel):
+    """Sent by the Telegram/Drive script after it uploads a video."""
+
+    drive_file_id: str = Field(min_length=10, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
+    drive_resource_key: str | None = None
+    title: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=10000)
+    telegram_channel: str | None = Field(default=None, max_length=200)
+    telegram_message_id: int | None = None
+    posted_at: datetime | None = None
+    md5_checksum: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    mime_type: str | None = None
+    size_bytes: int | None = None
+
+
+class NoteIn(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+    t_s: float | None = Field(default=None, ge=0)
+
+
+class NoteUpdate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class TagIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: TagKind = "topic"
+    t_s: float | None = Field(default=None, ge=0)
+
+
+class TagMerge(BaseModel):
+    into_tag_id: int

@@ -1,0 +1,17 @@
+from fastapi import FastAPI
+from sqlalchemy import text
+
+from app.db import engine
+from app.routers import admin, community, ingest, media, search, videos
+
+app = FastAPI(title="Lens API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+
+for r in (ingest.router, videos.router, media.router, community.router, search.router, admin.router):
+    app.include_router(r)
+
+
+@app.get("/api/health", tags=["health"])
+def health():
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return {"ok": True}

@@ -1,0 +1,135 @@
+# Lens — production stack for a single small EC2 host (t3a.medium, 4 GiB RAM).
+# Memory limits are deliberately tight; add a 4 GiB swap file on the host.
+#
+#   cp .env.example .env   # fill in secrets
+#   docker compose up -d --build
+#
+# For local development see docker-compose.dev.yml.
+
+name: lens
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.0-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: lens
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d lens"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: https://${AUTH_DOMAIN}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx448m"
+      # Substituted into keycloak/realm-lens.json at import time
+      APP_URL: https://${APP_DOMAIN}
+      LENS_INGEST_CLIENT_SECRET: ${LENS_INGEST_CLIENT_SECRET}
+    volumes:
+      - ./keycloak/realm-lens.json:/opt/keycloak/data/import/realm-lens.json:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 768m
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/lens
+      KEYCLOAK_ISSUER: https://${AUTH_DOMAIN}/realms/lens
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/lens/protocol/openid-connect/certs
+      PUBLIC_BASE_URL: https://${APP_DOMAIN}
+      MEDIA_DIR: /data/media
+    volumes:
+      - media:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 384m
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["python", "-m", "worker.main"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/lens
+      MEDIA_DIR: /data/media
+      WORK_DIR: /data/work
+    volumes:
+      - media:/data/media
+      - work:/data/work
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 1g
+
+  nginx:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_KEYCLOAK_URL: https://${AUTH_DOMAIN}
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - media:/data/media:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+    depends_on:
+      - api
+      - keycloak
+    mem_limit: 64m
+
+  # Renews TLS certificates. First issue: see README "TLS certificates".
+  certbot:
+    image: certbot/certbot:v3.0.1
+    profiles: ["certbot"]
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+    entrypoint: ["certbot", "renew", "--webroot", "-w", "/var/www/certbot", "--quiet"]
+
+volumes:
+  pgdata:
+  media:
+  work:

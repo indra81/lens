@@ -1,0 +1,58 @@
+{
+  "realm": "lens",
+  "displayName": "Lens",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      { "name": "member", "description": "Can watch, search, ask AI, and add notes and tags" },
+      { "name": "admin", "description": "Can moderate notes and tags and re-run processing" },
+      { "name": "ingest", "description": "Service role for the Telegram/Drive script" },
+      {
+        "name": "default-roles-lens",
+        "composite": true,
+        "composites": { "realm": ["member"] }
+      }
+    ]
+  },
+  "defaultRole": { "name": "default-roles-lens" },
+  "clients": [
+    {
+      "clientId": "lens-web",
+      "name": "Lens website",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${APP_URL}/*"],
+      "webOrigins": ["${APP_URL}"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${APP_URL}/*"
+      }
+    },
+    {
+      "clientId": "lens-ingest",
+      "name": "Telegram/Drive ingest script",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${LENS_INGEST_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-lens-ingest",
+      "enabled": true,
+      "serviceAccountClientId": "lens-ingest",
+      "realmRoles": ["ingest"]
+    }
+  ]
+}
