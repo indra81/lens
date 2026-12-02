@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 secrets/
+# Written on the server by the deploy workflow
+deploy.env

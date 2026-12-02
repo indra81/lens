@@ -4,12 +4,13 @@
 # EC2 server:   make prod-up, make prod-logs, make prod-down
 
 DEV     := docker compose -f docker-compose.yml -f docker-compose.dev.yml
-PROD    := docker compose
+# On the server, deploy.env (written by the GitHub Actions deploy) pins the image version.
+PROD    := docker compose $(if $(wildcard deploy.env),--env-file .env --env-file deploy.env)
 SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
 .PHONY: help up down restart logs ps frontend frontend-install test psql migrate shell \
-        prod-up prod-down prod-logs prod-ps cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status
+        prod-up prod-down prod-logs prod-ps release github-secrets cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -87,6 +88,16 @@ prod-logs: ## Server: follow api, worker and nginx logs
 
 prod-ps: ## Server: show container status
 	$(PROD) ps
+
+release: ## Deploy: tag main and push the tag, which starts the GitHub deploy (VERSION=v1.2.0)
+	@test -n "$(VERSION)" || { echo "Usage: make release VERSION=v1.2.0"; exit 1; }
+	@test "$$(git branch --show-current)" = main || { echo "Switch to main first"; exit 1; }
+	git pull --ff-only
+	git tag -a "$(VERSION)" -m "Release $(VERSION)"
+	git push origin "$(VERSION)"
+
+github-secrets: ## Copy .env and the Drive key into the GitHub secrets/variables [ENV_FILE=.env]
+	scripts/github-secrets.sh $(ENV_FILE)
 
 cert: ## Server: first-time TLS certificate (port 80 must be free; EMAIL=you@example.com)
 	@[ -n "$(EMAIL)" ] || (echo "Usage: make cert EMAIL=you@example.com" && exit 1)

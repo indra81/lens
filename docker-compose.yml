@@ -4,6 +4,10 @@
 #   cp .env.example .env   # fill in secrets
 #   docker compose up -d --build
 #
+# The GitHub Actions deploy builds the api/worker and nginx images, pushes them to ghcr.io and
+# runs `docker compose pull && docker compose up -d` here with IMAGE_TAG set to the commit.
+# Without IMAGE_TAG the images are built locally (tagged "local").
+#
 # For local development see docker-compose.dev.yml.
 
 name: lens
@@ -64,6 +68,7 @@ services:
     mem_limit: 768m
 
   api:
+    image: ${IMAGE_PREFIX:-ghcr.io/indra81/lens}-backend:${IMAGE_TAG:-local}
     build: ./backend
     restart: unless-stopped
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
@@ -83,7 +88,10 @@ services:
     mem_limit: 384m
 
   worker:
+    image: ${IMAGE_PREFIX:-ghcr.io/indra81/lens}-backend:${IMAGE_TAG:-local}
     build: ./backend
+    # A restart (deploy, reboot) lets the current video finish instead of cutting it off.
+    stop_grace_period: 10m
     restart: unless-stopped
     command: ["python", "-m", "worker.main"]
     env_file: .env
@@ -101,6 +109,7 @@ services:
     mem_limit: 1g
 
   nginx:
+    image: ${IMAGE_PREFIX:-ghcr.io/indra81/lens}-web:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: frontend/Dockerfile

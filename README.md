@@ -65,18 +65,15 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 **2. DNS.** A records for `lens.missiv.online` and `auth.missiv.online` → the server's
 Elastic IP. Open ports 80 and 443 in the instance's security group.
 
-**3. Code and secrets.**
+**3. Folder.** The deploy workflow fills `/opt/lens`: the compose file, Keycloak realm and
+database init, plus `.env` and the Drive key written from the GitHub secrets (see **CI/CD**).
+Nothing secret is made by hand on the server.
 
 ```bash
-sudo mkdir -p /opt/lens && sudo chown ubuntu /opt/lens
-git clone <repo> /opt/lens && cd /opt/lens
-cp .env.example .env && nano .env      # use `openssl rand -hex 32` for every secret
+sudo mkdir -p /opt/lens && sudo chown ubuntu /opt/lens && cd /opt/lens
 ```
 
-**3b. Drive access.** Copy the service account key to `/opt/lens/secrets/drive-service-account.json`
-(`scp` it from your Mac; never commit it) and make it readable for the containers:
-`chmod 644 secrets/drive-service-account.json`. The Videos folder is shared with the service
-account's email as Viewer, so it can stay Restricted.
+The Videos folder is shared with the service account's email as Viewer, so it can stay Restricted.
 
 **4. TLS certificates** (once, before nginx runs; port 80 must be free):
 
@@ -92,19 +89,16 @@ Renewal, via `crontab -e`:
 0 3 * * * cd /opt/lens && docker compose --profile certbot run --rm certbot && docker compose exec nginx nginx -s reload
 ```
 
-**5. Start.**
-
-```bash
-docker compose up -d --build
-docker compose logs -f api worker
-```
+**5. Start.** Deploys come from GitHub Actions (see **CI/CD** below): merge to `main`, then
+`make release VERSION=v1.0.0`; the server gets its `.env`, pulls the new images and restarts.
+Logs: `make prod-logs`.
 
 **6. Keycloak.** Sign in at https://auth.missiv.online/admin with the admin user from `.env`.
 In realm **lens**: create the members' accounts (Users → Add user → Credentials), and give
 yourself the `admin` role. The realm file is only imported on the very first start; later
 changes are made in the console.
 
-**7. Old videos and series.** Set `DRIVE_ROOT_FOLDER_ID` in `.env` to the Drive folder with
+**7. Old videos and series.** Set `DRIVE_ROOT_FOLDER_ID` (a GitHub variable, see **CI/CD**) to the Drive folder with
 all videos, then add everything in it, sub folders included. Check first with the dry run:
 
 ```bash
@@ -164,3 +158,75 @@ picks up anything that was missed.
   highlighting (`SearchView.vue`). Keep it that way.
 - The Keycloak admin console is reachable publicly at `/admin`. Consider limiting it to
   your IP in `nginx/templates/default.conf.template`.
+
+## CI/CD (GitHub Actions)
+
+GitHub's counterpart of Bitbucket Pipelines: the workflows live in `.github/workflows/`.
+
+| Workflow | When | What |
+|---|---|---|
+| `ci.yml` | every push to a branch, every pull request | backend tests (pytest), frontend type-check and build |
+| `deploy.yml` | a pushed version tag (`v*`) on `main` | tests → build the backend and web images (tagged with the version) → push them to `ghcr.io` → deploy |
+
+**Releasing** — pushing the tag is the approval; merging to `main` alone deploys nothing:
+
+```bash
+make release VERSION=v1.0.0      # on main: git tag -a v1.0.0 && git push origin v1.0.0
+```
+
+The deploy job:
+1. checks the tag is on `main`;
+2. writes the server's `/opt/lens/.env` and `secrets/drive-service-account.json` from the
+   repository secrets and variables (the previous `.env` is kept as `.env.previous`);
+3. copies `docker-compose.yml` and the config files to the server over SSH;
+4. writes the image version to `/opt/lens/deploy.env`, pulls the images and restarts the stack.
+   The api applies database migrations when it starts; the worker finishes its current video
+   first (up to 10 minutes);
+5. checks `https://<APP_DOMAIN>/api/health`.
+
+**Roll back or redeploy:** Actions → Deploy → *Run workflow*, with an earlier tag (its images are
+still in ghcr.io). Redeploying the current tag also puts changed secrets on the server.
+
+### One-time setup
+
+On a private repository on GitHub Free there are no environments or required reviewers, so
+everything is a *repository* secret or variable (Settings → Secrets and variables → Actions).
+
+**1. A deploy key** just for GitHub Actions (on your Mac):
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "lens-deploy" -f ~/.ssh/lens_deploy
+ssh-copy-id -i ~/.ssh/lens_deploy.pub ubuntu@<server>    # or append the .pub to ~/.ssh/authorized_keys
+```
+
+GitHub's runners connect from changing addresses, so the security group must allow SSH (22)
+from anywhere; keep password login off (the Ubuntu default on EC2).
+
+**2. Log in the GitHub CLI** with your personal account: `brew install gh && gh auth login`.
+
+**3. The server secrets:**
+
+```bash
+gh secret set DEPLOY_HOST --body "<Elastic IP or host name>"
+gh secret set DEPLOY_USER --body ubuntu
+gh secret set DEPLOY_SSH_KEY < ~/.ssh/lens_deploy
+ssh-keyscan -t ed25519 <server> | gh secret set DEPLOY_KNOWN_HOSTS
+```
+
+**4. The app configuration**, copied from your `.env` and `secrets/drive-service-account.json`
+(use a separate file if production values differ, e.g. `make github-secrets ENV_FILE=.env.production`):
+
+```bash
+make github-secrets
+```
+
+| Kind | Names |
+|---|---|
+| Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON` |
+| Variables | `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_ROOT_FOLDER_RESOURCE_KEY`, `DRIVE_SYNC_MINUTES` |
+
+The database passwords only take effect when the database is first created; changing them
+later also needs an `ALTER USER` in Postgres.
+
+Images are pushed with the workflow's own token, so no personal access token is needed; the
+server logs in to ghcr.io with that token only for the duration of a deploy.
