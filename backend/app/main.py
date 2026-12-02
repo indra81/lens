@@ -2,11 +2,11 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.db import engine
-from app.routers import admin, community, ingest, media, search, videos
+from app.routers import admin, community, ingest, media, search, series, videos
 
 app = FastAPI(title="Lens API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 
-for r in (ingest.router, videos.router, media.router, community.router, search.router, admin.router):
+for r in (ingest.router, videos.router, media.router, community.router, search.router, series.router, admin.router):
     app.include_router(r)
 
 

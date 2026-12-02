@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api, type ProcessingStatus } from '../api'
+import { currentUser } from '../auth'
+
+const me = currentUser()
+const status = ref<ProcessingStatus | null>(null)
+const error = ref('')
+let timer: number | undefined
+
+const total = computed(() => Object.values(status.value?.videos ?? {}).reduce((a, b) => a + b, 0))
+const done = computed(() => status.value?.analyzed ?? 0)
+const percent = computed(() => (total.value ? (100 * done.value) / total.value : 0))
+const eta = computed(() => {
+  const perHour = status.value?.done_last_hour ?? 0
+  if (!perHour) return null
+  const hours = (total.value - done.value) / perHour
+  return hours < 1 ? `${Math.ceil(hours * 60)} min` : `${hours.toFixed(1)} hours`
+})
+
+const STATES = [
+  { key: 'ready', label: 'Watchable', icon: 'mdi-check-circle-outline', color: 'success' },
+  { key: 'pending', label: 'Waiting', icon: 'mdi-clock-outline', color: 'info' },
+  { key: 'processing', label: 'Processing', icon: 'mdi-cog-outline', color: 'primary' },
+  { key: 'failed', label: 'Failed', icon: 'mdi-alert-circle-outline', color: 'error' },
+]
+
+async function load() {
+  try {
+    status.value = await api.status()
+    error.value = ''
+  } catch (e) {
+    error.value = String(e)
+  }
+}
+
+async function retry(id: string) {
+  await api.reprocess(id)
+  await load()
+}
+
+function since(iso: string) {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
+  return min < 1 ? 'just now' : `${min} min ago`
+}
+
+onMounted(() => {
+  load()
+  timer = window.setInterval(load, 10000) // refresh every 10 seconds while the page is open
+})
+onUnmounted(() => window.clearInterval(timer))
+</script>
+
+<template>
+  <h1 class="text-h5 mb-4">Processing</h1>
+  <v-alert v-if="!me.isAdmin" type="warning" variant="tonal">Only admins can see this page.</v-alert>
+  <v-alert v-else-if="error" type="error" variant="tonal">{{ error }}</v-alert>
+  <v-skeleton-loader v-else-if="!status" type="card" />
+
+  <template v-else>
+    <v-card variant="flat" border class="mb-4">
+      <v-card-text>
+        <div class="d-flex align-end flex-wrap ga-2 mb-3">
+          <span class="text-h4 font-weight-bold">{{ done }}</span>
+          <span class="text-body-1 text-medium-emphasis mb-1">of {{ total }} videos analysed</span>
+          <v-spacer />
+          <span class="text-body-2 text-medium-emphasis mb-1">
+            <template v-if="eta">{{ status.done_last_hour }} in the last hour · about {{ eta }} to go</template>
+            <template v-else>Nothing finished in the last hour</template>
+          </span>
+        </div>
+        <v-progress-linear :model-value="percent" color="primary" height="10" rounded />
+      </v-card-text>
+    </v-card>
+
+    <v-row dense class="mb-4">
+      <v-col v-for="s in STATES" :key="s.key" cols="6" md="3">
+        <v-card variant="tonal" :color="s.color">
+          <v-card-text class="d-flex align-center ga-3">
+            <v-icon :icon="s.icon" size="28" />
+            <div>
+              <div class="text-h6">{{ status.videos[s.key] ?? 0 }}</div>
+              <div class="text-caption">{{ s.label }}</div>
+            </div>
+          </v-card-text>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <v-card variant="flat" border class="mb-4">
+      <v-card-title class="text-subtitle-1">Working on now</v-card-title>
+      <v-list v-if="status.running.length" density="compact">
+        <v-list-item v-for="r in status.running" :key="r.id" :to="`/videos/${r.id}`" :title="r.title" :subtitle="`started ${since(r.started_at)}`">
+          <template #prepend><v-progress-circular indeterminate size="20" width="2" color="primary" class="mr-3" /></template>
+        </v-list-item>
+      </v-list>
+      <v-card-text v-else class="text-medium-emphasis">Nothing right now. Is the worker running? (make worker-start)</v-card-text>
+    </v-card>
+
+    <v-card v-if="status.recent_failures.length" variant="flat" border>
+      <v-card-title class="text-subtitle-1">Failed</v-card-title>
+      <v-list density="compact" lines="two">
+        <v-list-item v-for="f in status.recent_failures" :key="f.id" :title="f.title" :subtitle="f.error ?? ''">
+          <template #append>
+            <v-btn size="small" variant="tonal" prepend-icon="mdi-refresh" @click="retry(f.id)">Retry</v-btn>
+          </template>
+        </v-list-item>
+      </v-list>
+    </v-card>
+  </template>
+</template>

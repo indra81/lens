@@ -14,19 +14,34 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 @router.get("/status")
 def processing_status(db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
-    videos = db.execute(text("SELECT status, count(*) AS n FROM videos GROUP BY status")).mappings()
+    """Progress of the analysis: counts, speed, what runs now, recent failures."""
+    visible = "removed_at IS NULL AND duplicate_of IS NULL"
+    videos = db.execute(text(f"SELECT status, count(*) AS n FROM videos WHERE {visible} GROUP BY status")).mappings()
+    analyzed = db.execute(text(f"SELECT count(*) FROM videos WHERE {visible} AND analyzed_at IS NOT NULL")).scalar()
     jobs = db.execute(text("SELECT status, count(*) AS n FROM jobs GROUP BY status")).mappings()
+    last_hour = db.execute(
+        text("SELECT count(*) FROM jobs WHERE status = 'done' AND finished_at > now() - interval '1 hour'")
+    ).scalar()
+    running = db.execute(
+        text(
+            "SELECT v.id, v.title, j.locked_at AS started_at FROM jobs j JOIN videos v ON v.id = j.video_id"
+            " WHERE j.status = 'running' ORDER BY j.locked_at"
+        )
+    ).mappings()
     failed = db.execute(
         text(
-            """
+            f"""
             SELECT v.id, v.title, v.error, v.updated_at FROM videos v
-            WHERE v.status = 'failed' ORDER BY v.updated_at DESC LIMIT 20
+            WHERE {visible} AND v.status = 'failed' ORDER BY v.updated_at DESC LIMIT 20
             """
         )
     ).mappings()
     return {
         "videos": {r["status"]: r["n"] for r in videos},
+        "analyzed": analyzed,
         "jobs": {r["status"]: r["n"] for r in jobs},
+        "done_last_hour": last_hour,
+        "running": [dict(r) for r in running],
         "recent_failures": [dict(r) for r in failed],
     }
 
@@ -34,7 +49,7 @@ def processing_status(db: Connection = Depends(get_db), _: User = Depends(requir
 @router.post("/videos/{video_id}/reprocess")
 def reprocess(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
     updated = db.execute(
-        text("UPDATE videos SET status = 'pending', error = NULL, updated_at = now() WHERE id = :id RETURNING id"),
+        text("UPDATE videos SET status = CASE WHEN status = 'ready' THEN status ELSE 'pending' END, error = NULL, updated_at = now() WHERE id = :id RETURNING id"),
         {"id": video_id},
     ).first()
     if not updated:

@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, formatTime, type VideoSummary } from '../api'
+import ThumbCard from '../components/ThumbCard.vue'
 
 const route = useRoute()
 const tag = (route.query.tag as string) || undefined
@@ -28,27 +29,42 @@ onMounted(() => load())
 </script>
 
 <template>
-  <h1 v-if="tag">Tag: {{ tag }} <RouterLink to="/" class="small">clear</RouterLink></h1>
-  <h1 v-else>Videos</h1>
-  <p v-if="error" class="error">{{ error }}</p>
-  <p v-else-if="!loading && !videos.length" class="muted">No analysed videos yet.</p>
-
-  <div class="grid">
-    <RouterLink v-for="v in videos" :key="v.id" :to="`/videos/${v.id}`" class="card">
-      <div class="thumb">
-        <img v-if="v.thumbnail_url" :src="v.thumbnail_url" alt="" loading="lazy" />
-        <span v-if="v.duration_s" class="duration">{{ formatTime(v.duration_s) }}</span>
-      </div>
-      <div class="card-body">
-        <strong>{{ v.title || 'Untitled' }}</strong>
-        <div class="tags">
-          <span v-for="t in v.tags.slice(0, 5)" :key="t.id" class="tag">{{ t.name }}</span>
-        </div>
-      </div>
-    </RouterLink>
+  <div class="d-flex align-center flex-wrap ga-2 mb-4">
+    <h1 class="text-h5">Videos</h1>
+    <v-chip v-if="tag" closable color="primary" prepend-icon="mdi-tag-outline" @click:close="$router.push('/')">
+      {{ tag }}
+    </v-chip>
+    <v-spacer />
+    <span v-if="total" class="text-body-2 text-medium-emphasis">{{ total }} videos</span>
   </div>
 
-  <button v-if="videos.length < total" class="more" :disabled="loading" @click="load(true)">
-    {{ loading ? 'Loading…' : `Show more (${total - videos.length} left)` }}
-  </button>
+  <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
+  <v-alert v-else-if="!loading && !videos.length" type="info" variant="tonal">No analysed videos yet.</v-alert>
+
+  <v-row dense>
+    <template v-if="loading && !videos.length">
+      <v-col v-for="i in 8" :key="i" cols="12" sm="6" md="4" lg="3">
+        <v-skeleton-loader type="image, list-item-two-line" />
+      </v-col>
+    </template>
+    <v-col v-for="v in videos" :key="v.id" cols="12" sm="6" md="4" lg="3">
+      <ThumbCard
+        :to="`/videos/${v.id}`"
+        :thumbnail="v.thumbnail_url"
+        :title="v.title"
+        :overline="v.series_name ? `${v.series_name}${v.episode ? ` · Ep ${v.episode}` : ''}` : null"
+        :badge="v.duration_s ? formatTime(v.duration_s) : null"
+      >
+        <div v-if="v.tags.length" class="d-flex flex-wrap ga-1 mt-2">
+          <v-chip v-for="t in v.tags.slice(0, 4)" :key="t.id" size="x-small" variant="tonal">{{ t.name }}</v-chip>
+        </div>
+      </ThumbCard>
+    </v-col>
+  </v-row>
+
+  <div v-if="videos.length < total" class="text-center my-6">
+    <v-btn :loading="loading" variant="tonal" color="primary" prepend-icon="mdi-chevron-down" @click="load(true)">
+      Show more ({{ total - videos.length }} left)
+    </v-btn>
+  </div>
 </template>

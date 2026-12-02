@@ -2,9 +2,13 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import { initAuth } from './auth'
+import { vuetify } from './vuetify'
 import VideoList from './views/VideoList.vue'
 import VideoDetail from './views/VideoDetail.vue'
 import SearchView from './views/SearchView.vue'
+import SeriesList from './views/SeriesList.vue'
+import SeriesDetail from './views/SeriesDetail.vue'
+import StatusView from './views/StatusView.vue'
 import './style.css'
 
 const router = createRouter({
@@ -12,12 +16,16 @@ const router = createRouter({
   routes: [
     { path: '/', component: VideoList },
     { path: '/videos/:id', component: VideoDetail, props: true },
+    { path: '/series', component: SeriesList },
+    { path: '/series/:id', component: SeriesDetail, props: true },
     { path: '/search', component: SearchView },
+    { path: '/status', component: StatusView },
   ],
+  scrollBehavior: () => ({ top: 0 }),
 })
 
 initAuth()
-  .then(() => createApp(App).use(router).mount('#app'))
+  .then(() => createApp(App).use(router).use(vuetify).mount('#app'))
   .catch((err) => {
     document.getElementById('app')!.textContent = `Could not reach the login server: ${err}`
   })

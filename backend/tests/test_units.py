@@ -21,3 +21,92 @@ def test_signed_url_roundtrip_and_tamper():
     assert signing.verify(path, int(params["exp"]), params["sig"])
     assert not signing.verify("/api/stream/other", int(params["exp"]), params["sig"])
     assert not signing.verify(path, int(time.time()) - 1, params["sig"])
+
+
+def test_parse_episode():
+    from app.services import parse_episode
+
+    assert parse_episode("Ancient Egypt Part 3") == 3
+    assert parse_episode("02 - The Pyramids") == 2
+    assert parse_episode("Rome Ep.12 The Fall") == 12
+    assert parse_episode("Battle of Hastings (2 of 5)") == 2
+    assert parse_episode("Episode 7") == 7
+    assert parse_episode("The Pyramids of Giza") is None
+
+
+def test_parse_ts():
+    from worker.pipeline import parse_ts
+
+    assert parse_ts("1:15") == 75
+    assert parse_ts("01:15.5") == 75.5
+    assert parse_ts("1:01:15") == 3675
+    assert parse_ts(12) == 12.0
+    assert parse_ts("") is None and parse_ts("soon") is None
+
+
+def test_merge_music_joins_and_drops_short():
+    from worker.pipeline import MusicPart, merge_music
+
+    merged = merge_music([MusicPart(0, 15), MusicPart(16, 40, "Song"), MusicPart(100, 110)])
+    assert [(m.start_s, m.end_s, m.title) for m in merged] == [(0, 40, "Song")]
+
+
+def test_spread_keeps_ends():
+    from worker.pipeline import spread
+
+    assert spread(list(range(10)), 4) == [0, 3, 6, 9]
+    assert spread([1, 2], 5) == [1, 2]
+
+
+def test_build_chunks_windows():
+    from worker.pipeline import build_chunks
+
+    speech = [(i * 10.0, i * 10.0 + 9, f"sentence {i}") for i in range(13)]
+    chunks = build_chunks(speech, [(5.0, "HEADLINE", "A newspaper")], "Summary.")
+    kinds = [c["type"] for c in chunks]
+    assert kinds.count("transcript") == 3 and kinds[-2:] == ["frame", "summary"]
+    assert chunks[0]["start"] == 0 and chunks[0]["end"] <= 69
+    assert chunks[-2]["text"] == "A newspaper On screen: HEADLINE"
+
+
+def test_is_blank():
+    from PIL import Image
+
+    from worker.pipeline import is_blank
+
+    assert is_blank(Image.new("RGB", (320, 180), (2, 2, 2)))
+    img = Image.new("RGB", (320, 180), (0, 0, 0))
+    img.paste((255, 255, 255), (0, 0, 160, 180))
+    assert not is_blank(img)
+
+
+def test_album_rank_prefers_original_album():
+    from worker.pipeline import _album_rank
+
+    original = ({"primary-type": "Album", "secondary-types": []}, "1975-11-21")
+    box_set = ({"primary-type": "Album", "secondary-types": ["Compilation"]}, "2011-01-01")
+    single = ({"primary-type": "Single", "secondary-types": []}, "1975-10-31")
+    ranked = sorted([box_set, single, original], key=lambda x: _album_rank(*x))
+    assert _album_rank(*original, "Bootleg") > _album_rank(*box_set)
+    assert ranked[0] is original and ranked[-1] is single
+
+
+def test_same_artist():
+    from worker.pipeline import _same_artist
+
+    assert _same_artist("Jimi Hendrix", "The Jimi Hendrix Experience")
+    assert _same_artist("Andrea Bocelli", "Sarah Brightman & Andrea Bocelli")
+    assert not _same_artist("Queen", "Madonna")
+    assert not _same_artist("", "Queen")
+
+
+def test_media_path_allows_frames_folder_only():
+    from app.routers.media import MEDIA_PATH
+
+    vid = "482087dc-76c9-47a4-913e-3f17ef5fb5a6"
+    assert MEDIA_PATH.match(f"{vid}/thumb.jpg")
+    assert MEDIA_PATH.match(f"{vid}/frames/000084.4.jpg")
+    assert MEDIA_PATH.match(f"{vid}/cover-0123abcd.jpg")
+    assert not MEDIA_PATH.match(f"{vid}/../secret.jpg")
+    assert not MEDIA_PATH.match(f"{vid}/other/x.jpg")
+    assert not MEDIA_PATH.match(f"{vid}/frames/../x.jpg")

@@ -19,6 +19,9 @@ class IngestIn(BaseModel):
     md5_checksum: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     mime_type: str | None = None
     size_bytes: int | None = None
+    # The Drive sub folder the video was uploaded to, if it belongs to a series.
+    series_name: str | None = Field(default=None, min_length=1, max_length=300)
+    series_folder_id: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class NoteIn(BaseModel):

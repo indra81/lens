@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection
 
 from app.auth import User, require
 from app.db import get_db
+from app.routers.series import episodes
 from app.signing import sign_path
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
@@ -28,12 +29,13 @@ def _media_url(path: str | None) -> str | None:
 def list_videos(
     q: str | None = Query(default=None, max_length=200),
     tag: str | None = Query(default=None, max_length=100, description="tag slug"),
+    standalone: bool = Query(default=False, description="only videos that are not part of a series"),
     limit: int = Query(default=24, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Connection = Depends(get_db),
     _: User = Depends(require("member")),
 ):
-    where = ["v.status = 'ready'", "v.duplicate_of IS NULL"]
+    where = ["v.status = 'ready'", "v.duplicate_of IS NULL", "v.removed_at IS NULL"]
     params: dict = {"limit": limit, "offset": offset}
     if tag:
         where.append(
@@ -41,6 +43,8 @@ def list_videos(
             " WHERE vt.video_id = v.id AND t.slug = :tag)"
         )
         params["tag"] = tag
+    if standalone:
+        where.append("v.series_id IS NULL")
     if q:
         where.append(
             """(v.tsv @@ websearch_to_tsquery('english', :q)
@@ -55,9 +59,11 @@ def list_videos(
 
     sql = f"""
         SELECT v.id, v.title, v.duration_s, v.posted_at, v.summary, v.thumbnail_path,
+               v.series_id, s.name AS series_name, v.episode,
                {TAGS_JSON} AS tags,
                count(*) OVER () AS total
         FROM videos v
+        LEFT JOIN series s ON s.id = v.series_id
         WHERE {" AND ".join(where)}
         ORDER BY v.posted_at DESC NULLS LAST, v.created_at DESC
         LIMIT :limit OFFSET :offset
@@ -79,8 +85,9 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
         text(
             """
             SELECT id, title, description, duration_s, width, height, posted_at, status,
-                   summary, thumbnail_path, telegram_channel, telegram_message_id, drive_file_id
-            FROM videos WHERE id = :id
+                   summary, thumbnail_path, telegram_channel, telegram_message_id, drive_file_id,
+                   series_id, episode
+            FROM videos WHERE id = :id AND removed_at IS NULL
             """
         ),
         {"id": video_id},
@@ -89,6 +96,13 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
         raise HTTPException(404, "Video not found")
     result = dict(video)
     result["thumbnail_url"] = _media_url(result.pop("thumbnail_path"))
+
+    # Series: its name and the episode list, for the "Episode 3 of 8" bar and next/previous.
+    result["series"] = None
+    if result["series_id"] is not None:
+        name = db.execute(text("SELECT name FROM series WHERE id = :id"), {"id": result["series_id"]}).scalar()
+        eps = [{k: e[k] for k in ("id", "title", "episode", "duration_s")} for e in episodes(db, result["series_id"])]
+        result["series"] = {"id": result["series_id"], "name": name, "episodes": eps}
 
     p = {"id": video_id}
     result["tags"] = [
@@ -128,16 +142,19 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
         frame["screenshot_url"] = _media_url(frame.pop("screenshot_path"))
         frames.append(frame)
     result["frames"] = frames
-    result["music"] = [
-        dict(r)
-        for r in db.execute(
-            text(
-                "SELECT start_s, end_s, title, artist, album, source, confidence FROM music_tracks"
-                " WHERE video_id = :id ORDER BY start_s NULLS LAST"
-            ),
-            p,
-        ).mappings()
-    ]
+    result["music"] = []
+    for r in db.execute(
+        text(
+            "SELECT start_s, end_s, title, artist, album, source, confidence, cover_path,"
+            " musicbrainz_release_group FROM music_tracks WHERE video_id = :id ORDER BY start_s NULLS LAST"
+        ),
+        p,
+    ).mappings():
+        track = dict(r)
+        track["cover_url"] = _media_url(track.pop("cover_path"))
+        rg = track.pop("musicbrainz_release_group")
+        track["musicbrainz_url"] = f"https://musicbrainz.org/release-group/{rg}" if rg else None
+        result["music"].append(track)
     result["notes"] = [
         dict(r)
         for r in db.execute(
@@ -153,7 +170,9 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
 
 @router.get("/{video_id}/stream-url")
 def stream_url(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("member"))):
-    exists = db.execute(text("SELECT 1 FROM videos WHERE id = :id"), {"id": video_id}).first()
+    exists = db.execute(
+        text("SELECT 1 FROM videos WHERE id = :id AND removed_at IS NULL"), {"id": video_id}
+    ).first()
     if not exists:
         raise HTTPException(404, "Video not found")
     return {"url": sign_path(f"/api/stream/{video_id}")}

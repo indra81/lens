@@ -39,14 +39,18 @@ then semantic search and Ask AI.
 
 ```bash
 cp .env.example .env            # fill in passwords (any random values locally)
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build db keycloak api worker
-cd frontend && npm install && npm run dev
+make up                         # db, Keycloak, api, worker (dev mode)
+make frontend-install && make frontend
 ```
+
+Run `make` to see every command. Locally, never use plain `docker compose up`: that is the
+server setup, and its nginx needs the Let's Encrypt certificates that only exist on EC2.
 
 - App: http://localhost:5173 — API docs: http://localhost:8000/api/docs
 - Keycloak admin: http://localhost:8180 (user/password from `.env`). Create a user in realm
   `lens` to sign in; new users get the `member` role automatically.
-- Backend unit tests: `cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest`
+- Backend unit tests: `make test`
+- Logs: `make logs`. Database shell: `make psql`. Stop: `make down`.
 
 ## Deploying to the EC2 server
 
@@ -68,6 +72,11 @@ sudo mkdir -p /opt/lens && sudo chown ubuntu /opt/lens
 git clone <repo> /opt/lens && cd /opt/lens
 cp .env.example .env && nano .env      # use `openssl rand -hex 32` for every secret
 ```
+
+**3b. Drive access.** Copy the service account key to `/opt/lens/secrets/drive-service-account.json`
+(`scp` it from your Mac; never commit it) and make it readable for the containers:
+`chmod 644 secrets/drive-service-account.json`. The Videos folder is shared with the service
+account's email as Viewer, so it can stay Restricted.
 
 **4. TLS certificates** (once, before nginx runs; port 80 must be free):
 
@@ -95,12 +104,21 @@ In realm **lens**: create the members' accounts (Users → Add user → Credenti
 yourself the `admin` role. The realm file is only imported on the very first start; later
 changes are made in the console.
 
-**7. Old videos.** Queue everything already in the Drive folder (check first with `--dry-run`):
+**7. Old videos and series.** Set `DRIVE_ROOT_FOLDER_ID` in `.env` to the Drive folder with
+all videos, then add everything in it, sub folders included. Check first with the dry run:
 
 ```bash
-docker compose exec api python -m app.cli backfill --folder-id <DRIVE_FOLDER_ID> --dry-run
-docker compose exec api python -m app.cli backfill --folder-id <DRIVE_FOLDER_ID>
+make backfill-dry
+make backfill
 ```
+
+Running it again is safe: known videos are skipped, new ones are added.
+
+**Series come from Drive folders.** Each sub folder of the main folder is a series; episode
+numbers come from the file names ("Part 3", "Ep 3", "03 - ..."). The Telegram script uploads to
+the main folder; to put a video in a series, move it into the series sub folder on Drive. The
+worker re-reads the folders every `DRIVE_SYNC_MINUTES` (default 30) and follows such moves,
+including renamed folders and videos moved back out. `make backfill` does the same right away.
 
 ## Connecting the Telegram/Drive script
 
@@ -139,9 +157,9 @@ picks up anything that was missed.
 
 ## Notes
 
-- Videos stay "anyone with the link" on Drive. The API streams them using
-  `GOOGLE_DRIVE_API_KEY`; the browser gets short-lived signed URLs. Keycloak protects the app
-  and its analysis, not the raw Drive links.
+- Lens reads Drive as a service account (`secrets/drive-service-account.json`, Viewer on the
+  Videos folder); the browser only gets short-lived signed URLs from the API. Videos that are
+  still shared "anyone with the link" remain reachable through those Drive links.
 - Search snippets contain member-written text; the frontend escapes them before
   highlighting (`SearchView.vue`). Keep it that way.
 - The Keycloak admin console is reachable publicly at `/admin`. Consider limiting it to

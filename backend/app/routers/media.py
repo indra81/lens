@@ -19,7 +19,8 @@ from app.signing import verify
 router = APIRouter(prefix="/api", tags=["media"])
 
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
-MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)$")
+# <video id>/<file> or <video id>/frames/<file>; no other folders, so no way out of the media dir.
+MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/(frames/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(jpg|jpeg|png|webp)$")
 
 _client: httpx.AsyncClient | None = None
 
@@ -40,7 +41,7 @@ def _lookup_drive_file(video_id: UUID):
     # Short-lived connection: don't hold a DB connection for the whole stream.
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT drive_file_id, drive_resource_key FROM videos WHERE id = :id"),
+            text("SELECT drive_file_id, drive_resource_key FROM videos WHERE id = :id AND removed_at IS NULL"),
             {"id": video_id},
         ).first()
 

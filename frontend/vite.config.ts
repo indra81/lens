@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import vuetify from 'vite-plugin-vuetify'
 
 export default defineConfig({
-  plugins: [vue()],
+  // autoImport: only the Vuetify components the app uses end up in the bundle.
+  plugins: [vue(), vuetify({ autoImport: true })],
   server: {
     port: 5173,
     // In development the API runs on :8000 (see docker-compose.dev.yml)

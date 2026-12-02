@@ -76,6 +76,7 @@ services:
       MEDIA_DIR: /data/media
     volumes:
       - media:/data/media
+      - ./secrets:/secrets:ro          # drive-service-account.json
     depends_on:
       db:
         condition: service_healthy
@@ -93,6 +94,7 @@ services:
     volumes:
       - media:/data/media
       - work:/data/work
+      - ./secrets:/secrets:ro
     depends_on:
       db:
         condition: service_healthy

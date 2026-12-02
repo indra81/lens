@@ -18,6 +18,53 @@ def clean_tag_name(name: str) -> str:
     return re.sub(r"\s+", " ", name).strip()
 
 
+_EPISODE_PATTERNS = [
+    re.compile(r"\b(?:part|pt|episode|ep|chapter|deel|aflevering|e)\.?\s*#?\s*(\d{1,3})\b", re.I),
+    re.compile(r"\b(\d{1,3})\s*(?:/|of)\s*\d{1,3}\b", re.I),   # "3/8", "3 of 8"
+    re.compile(r"^\s*(\d{1,3})(?:\s*[-._)\]]|\s+)"),              # "03 - Title", "3. Title"
+    re.compile(r"#(\d{1,3})\b"),
+]
+
+
+def parse_episode(title: str) -> int | None:
+    """'Ancient Egypt Part 3' -> 3, '02 - The Pyramids' -> 2. None if there is no number."""
+    for pattern in _EPISODE_PATTERNS:
+        if m := pattern.search(title):
+            return int(m.group(1))
+    return None
+
+
+def get_or_create_series(db: Connection, name: str, drive_folder_id: str | None = None) -> int:
+    """Returns the series id for a Drive folder (or name), creating it if needed."""
+    name = clean_tag_name(name)
+    if drive_folder_id:
+        existing = db.execute(
+            text("SELECT id, name FROM series WHERE drive_folder_id = :f"), {"f": drive_folder_id}
+        ).first()
+        if existing:
+            if existing.name != name:  # folder renamed on Drive
+                db.execute(
+                    text("UPDATE series SET name = :n, updated_at = now() WHERE id = :id"),
+                    {"n": name, "id": existing.id},
+                )
+            return existing.id
+    base = slugify(name) or "series"
+    by_slug = db.execute(text("SELECT id, drive_folder_id FROM series WHERE slug = :s"), {"s": base}).first()
+    if by_slug and (drive_folder_id is None or by_slug.drive_folder_id in (None, drive_folder_id)):
+        if drive_folder_id and by_slug.drive_folder_id is None:
+            db.execute(text("UPDATE series SET drive_folder_id = :f WHERE id = :id"), {"f": drive_folder_id, "id": by_slug.id})
+        return by_slug.id
+    # Same name as another folder's series: keep both, with distinct slugs.
+    slug, n = base, 1
+    while db.execute(text("SELECT 1 FROM series WHERE slug = :s"), {"s": slug}).first():
+        n += 1
+        slug = f"{base}-{n}"
+    return db.execute(
+        text("INSERT INTO series (drive_folder_id, name, slug) VALUES (:f, :n, :s) RETURNING id"),
+        {"f": drive_folder_id, "n": name, "s": slug},
+    ).scalar_one()
+
+
 def enqueue(db: Connection, video_id, kind: str = "process") -> bool:
     """Queues a job unless one is already queued or running. Returns True if queued."""
     row = db.execute(
@@ -46,6 +93,8 @@ def upsert_video(
     md5_checksum: str | None = None,
     mime_type: str | None = None,
     size_bytes: int | None = None,
+    series_id: int | None = None,
+    episode: int | None = None,
 ) -> tuple[dict, bool]:
     """Creates the video or fills in missing fields. Returns (video, created)."""
     row = db.execute(
@@ -53,10 +102,10 @@ def upsert_video(
             """
             INSERT INTO videos (drive_file_id, drive_resource_key, title, description,
                                 telegram_channel, telegram_message_id, posted_at,
-                                md5_checksum, mime_type, size_bytes)
+                                md5_checksum, mime_type, size_bytes, series_id, episode)
             VALUES (:drive_file_id, :drive_resource_key, coalesce(:title, ''), :description,
                     :telegram_channel, :telegram_message_id, :posted_at,
-                    :md5_checksum, :mime_type, :size_bytes)
+                    :md5_checksum, :mime_type, :size_bytes, :series_id, :episode)
             ON CONFLICT (drive_file_id) DO UPDATE SET
                 drive_resource_key  = coalesce(EXCLUDED.drive_resource_key, videos.drive_resource_key),
                 title               = CASE WHEN videos.title = '' THEN EXCLUDED.title ELSE videos.title END,
@@ -67,6 +116,9 @@ def upsert_video(
                 md5_checksum        = coalesce(EXCLUDED.md5_checksum, videos.md5_checksum),
                 mime_type           = coalesce(EXCLUDED.mime_type, videos.mime_type),
                 size_bytes          = coalesce(EXCLUDED.size_bytes, videos.size_bytes),
+                removed_at          = NULL,           -- back in the Drive folder
+                series_id           = coalesce(EXCLUDED.series_id, videos.series_id),
+                episode             = coalesce(EXCLUDED.episode, videos.episode),
                 updated_at          = now()
             RETURNING *, (xmax = 0) AS created
             """
@@ -82,6 +134,8 @@ def upsert_video(
             "md5_checksum": md5_checksum,
             "mime_type": mime_type,
             "size_bytes": size_bytes,
+            "series_id": series_id,
+            "episode": episode,
         },
     ).mappings().one()
     video = dict(row)
@@ -93,7 +147,7 @@ def upsert_video(
             text(
                 """
                 SELECT id FROM videos
-                WHERE md5_checksum = :md5 AND id <> :id AND duplicate_of IS NULL
+                WHERE md5_checksum = :md5 AND id <> :id AND duplicate_of IS NULL AND removed_at IS NULL
                 ORDER BY created_at LIMIT 1
                 """
             ),

@@ -1,22 +1,60 @@
 """Video analysis pipeline. One call to `process_video` per job.
 
-Steps marked TODO are the next things to build; each is a separate function so it can
-be developed and re-run on its own.
+    download -> probe -> thumbnail -> extract_audio -> extract_keyframes -> transcribe
+    -> analyze_frames -> identify_music -> summarize_and_tag -> embed
+
+Each step replaces its own earlier results, so processing a video again is safe. Member notes
+and member tags are never touched.
 """
 
+import hashlib
+import io
 import json
 import logging
+import re
 import shutil
 import subprocess
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+from PIL import Image, ImageStat
 from sqlalchemy import text
 
 from app import drive
 from app.config import settings
 from app.db import engine
+from app.services import clean_tag_name, slugify
+from worker import gemini
 
 log = logging.getLogger("worker.pipeline")
+
+AUDIO_CHUNK_S = 300          # audio sent to Gemini in 5-minute pieces (keeps timestamps accurate)
+FRAME_MIN_GAP_S = 2          # at most one frame per 2 s, even with fast cuts
+FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
+FRAME_SCENE_CHANGE = 0.25    # how different a keyframe must be to count as a new shot
+FRAME_DUPLICATE_BITS = 6     # frames whose perceptual hashes differ by fewer bits are dropped
+MAX_FRAMES = 150             # long videos: spread this many frames evenly
+FRAMES_PER_CALL = 12
+FRAME_SAVE_WIDTH = 1280      # screenshots of frames with text
+FRAME_SEND_WIDTH = 768       # what Gemini sees (cheaper, still readable)
+MUSIC_MIN_S = 20             # shorter music stretches are ignored
+TAG_KINDS = ["topic", "person", "place", "landmark", "event", "period", "other"]
+
+
+@dataclass
+class Keyframe:
+    t_s: float
+    path: Path
+
+
+@dataclass
+class MusicPart:
+    start_s: float
+    end_s: float
+    title: str = ""
+    artist: str = ""
 
 
 class Context:
@@ -28,14 +66,110 @@ class Context:
         self.work = Path(settings.work_dir) / self.id
         self.media = Path(settings.media_dir) / self.id
         self.video_path = self.work / "video"
-        self.audio_path = self.work / "audio.m4a"
-        self.keyframes: list[tuple[float, Path]] = []
+        self.audio_path = self.work / "audio.ogg"
+        self.duration = 0.0
+        self.has_audio = False
+        self.keyframes: list[Keyframe] = []
+        self.music: list[MusicPart] = []
+        self.usage = gemini.Usage()
 
 
 def _set(video_id: str, **fields) -> None:
     assignments = ", ".join(f"{k} = :{k}" for k in fields)
     with engine.begin() as db:
         db.execute(text(f"UPDATE videos SET {assignments}, updated_at = now() WHERE id = :id"), {"id": video_id, **fields})
+
+
+def _ffmpeg(*args: str, capture: bool = False) -> str:
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-y", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {r.stderr.strip()[-500:]}")
+    return r.stderr if capture else ""
+
+
+# ---- Helpers (pure, unit tested) -----------------------------------------------
+
+
+def parse_ts(value) -> float | None:
+    """Gemini timestamps: 75, "75.5", "1:15", "01:15.5", "1:01:15" -> seconds."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    parts = str(value).strip().split(":")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        return None
+    seconds = 0.0
+    for n in nums:
+        seconds = seconds * 60 + n
+    return seconds
+
+
+def merge_music(parts: list[MusicPart], gap_s: float = 3.0) -> list[MusicPart]:
+    """Joins music stretches that touch (also across audio pieces) and drops short ones."""
+    merged: list[MusicPart] = []
+    for p in sorted(parts, key=lambda p: p.start_s):
+        last = merged[-1] if merged else None
+        if last and p.start_s - last.end_s <= gap_s and (not p.title or not last.title or p.title == last.title):
+            last.end_s = max(last.end_s, p.end_s)
+            last.title = last.title or p.title
+            last.artist = last.artist or p.artist
+        else:
+            merged.append(MusicPart(p.start_s, p.end_s, p.title, p.artist))
+    return [m for m in merged if m.end_s - m.start_s >= MUSIC_MIN_S]
+
+
+def spread(items: list, limit: int) -> list:
+    """Keeps `limit` items spread evenly, first and last included."""
+    if len(items) <= limit:
+        return items
+    step = (len(items) - 1) / (limit - 1)
+    return [items[round(i * step)] for i in range(limit)]
+
+
+def dhash(img: Image.Image) -> int:
+    """64-bit perceptual hash: near-identical frames differ in only a few bits."""
+    px = list(img.convert("L").resize((9, 8), Image.Resampling.LANCZOS).getdata())
+    return sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+
+
+def is_blank(img: Image.Image) -> bool:
+    """Frames that are (nearly) one flat colour, like fades to black."""
+    return ImageStat.Stat(img.convert("L").resize((64, 36))).stddev[0] < 4
+
+
+def mmss(t: float) -> str:
+    t = int(t)
+    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def build_chunks(speech: list[tuple[float, float, str]], frames: list[tuple[float, str | None, str | None]],
+                 summary: str | None, window_s: float = 60, max_words: int = 160) -> list[dict]:
+    """Text to embed: the transcript in ~1 minute windows, one chunk per frame, and the summary."""
+    chunks: list[dict] = []
+    cur: list[str] = []
+    cur_start = cur_end = 0.0
+    words = 0
+    for start, end, said in speech:
+        if cur and (end - cur_start > window_s or words + len(said.split()) > max_words):
+            chunks.append({"type": "transcript", "start": cur_start, "end": cur_end, "text": " ".join(cur)})
+            cur, words = [], 0
+        if not cur:
+            cur_start = start
+        cur.append(said)
+        cur_end = end
+        words += len(said.split())
+    if cur:
+        chunks.append({"type": "transcript", "start": cur_start, "end": cur_end, "text": " ".join(cur)})
+    for t, ocr, desc in frames:
+        body = " ".join(x for x in (desc, f"On screen: {ocr}" if ocr else None) if x)
+        if body:
+            chunks.append({"type": "frame", "start": t, "end": t, "text": body})
+    if summary:
+        chunks.append({"type": "summary", "start": None, "end": None, "text": summary})
+    return chunks
 
 
 # ---- Steps ---------------------------------------------------------------------
@@ -53,9 +187,11 @@ def probe(ctx: Context) -> None:
     ).stdout
     info = json.loads(out)
     video_stream = next((s for s in info["streams"] if s.get("codec_type") == "video"), {})
+    ctx.has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
+    ctx.duration = float(info["format"].get("duration", 0) or 0)
     _set(
         ctx.id,
-        duration_s=float(info["format"].get("duration", 0)) or None,
+        duration_s=ctx.duration or None,
         width=video_stream.get("width"),
         height=video_stream.get("height"),
     )
@@ -64,55 +200,556 @@ def probe(ctx: Context) -> None:
 def thumbnail(ctx: Context) -> None:
     """Small poster for the video grid, taken 10% into the video."""
     ctx.media.mkdir(parents=True, exist_ok=True)
-    with engine.connect() as db:
-        duration = db.execute(text("SELECT duration_s FROM videos WHERE id = :id"), {"id": ctx.id}).scalar() or 0
     dest = ctx.media / "thumb.jpg"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-ss", f"{duration * 0.1:.2f}", "-i", str(ctx.video_path),
-         "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(dest)],
-        check=True,
-    )
+    _ffmpeg("-v", "error", "-ss", f"{ctx.duration * 0.1:.2f}", "-i", str(ctx.video_path),
+            "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(dest))
     _set(ctx.id, thumbnail_path=f"{ctx.id}/thumb.jpg")
 
 
 def extract_audio(ctx: Context) -> None:
-    # TODO: ffmpeg -vn -ac 1 -c:a aac -b:a 48k audio.m4a, cut into ~10 min pieces for Gemini.
-    log.info("TODO extract_audio")
+    """Mono 16 kHz Opus at 24 kbit/s: plenty for speech, about 10 MB per hour."""
+    if not ctx.has_audio:
+        log.info("no audio track")
+        return
+    _ffmpeg("-v", "error", "-i", str(ctx.video_path), "-vn", "-ac", "1", "-ar", "16000",
+            "-c:a", "libopus", "-b:a", "24k", str(ctx.audio_path))
 
 
 def extract_keyframes(ctx: Context) -> None:
-    # TODO: ffmpeg decoding keyframes only (-skip_frame nokey) at low resolution, plus scene
-    # detection; drop near-duplicates with a perceptual hash; fill ctx.keyframes.
-    log.info("TODO extract_keyframes")
+    """Decodes only the keyframes (fast, even for long videos), keeps one per shot change
+    (and at least one per FRAME_MAX_GAP_S), then drops near-identical frames."""
+    out_dir = ctx.work / "frames"
+    out_dir.mkdir(exist_ok=True)
+    select = (
+        f"isnan(prev_selected_t)+gte(t-prev_selected_t,{FRAME_MAX_GAP_S})"
+        f"+gt(scene,{FRAME_SCENE_CHANGE})*gte(t-prev_selected_t,{FRAME_MIN_GAP_S})"
+    )
+    stderr = _ffmpeg(
+        "-skip_frame", "nokey", "-i", str(ctx.video_path),
+        "-vf", f"select='{select}',scale='min({FRAME_SAVE_WIDTH},iw)':-2,showinfo",
+        "-fps_mode", "vfr", "-q:v", "3", str(out_dir / "%05d.jpg"),
+        capture=True,
+    )
+    times = [float(m) for m in re.findall(r"Parsed_showinfo.*?pts_time:\s*([\d.]+)", stderr)]
+    files = sorted(out_dir.glob("*.jpg"))
+    frames = [Keyframe(t, f) for t, f in zip(times, files)]
+
+    kept: list[Keyframe] = []
+    last_hash: int | None = None
+    for kf in frames:
+        with Image.open(kf.path) as img:
+            if is_blank(img):  # black or single-colour frames (fades, title cards without text)
+                continue
+            h = dhash(img)
+        if last_hash is not None and bin(h ^ last_hash).count("1") < FRAME_DUPLICATE_BITS:
+            continue
+        kept.append(kf)
+        last_hash = h
+    ctx.keyframes = spread(kept, MAX_FRAMES)
+    log.info("keyframes: %d decoded, %d distinct, %d kept", len(frames), len(kept), len(ctx.keyframes))
+
+
+TRANSCRIBE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "segments": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "start": {"type": "STRING", "description": "MM:SS from the start of this clip"},
+                    "end": {"type": "STRING", "description": "MM:SS from the start of this clip"},
+                    "text": {"type": "STRING"},
+                    "language": {"type": "STRING", "description": "ISO 639-1 code"},
+                    "translation": {"type": "STRING", "description": "English translation, empty if English"},
+                },
+                "required": ["start", "end", "text", "language", "translation"],
+            },
+        },
+        "music": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "start": {"type": "STRING"},
+                    "end": {"type": "STRING"},
+                    "title": {"type": "STRING", "description": "only if you are sure which song it is, else empty"},
+                    "artist": {"type": "STRING", "description": "only if you are sure, else empty"},
+                },
+                "required": ["start", "end", "title", "artist"],
+            },
+        },
+    },
+    "required": ["segments", "music"],
+}
+
+TRANSCRIBE_PROMPT = """Transcribe all speech in this audio clip.
+
+- One segment per sentence or short phrase, at most about 15 seconds long.
+- start and end are MM:SS from the start of THIS clip.
+- text is exactly what is said, in the spoken language. Do not summarise.
+- language is the ISO 639-1 code of the spoken language (for example en, es, nl; pap for Papiamento).
+- translation: for EVERY segment that is not in English, its English translation (also for short
+  phrases and swearing); for English segments "".
+- Leave out silence and do not invent speech. No speech at all: return no segments.
+- music lists stretches where music plays (also under speech). Give title and artist only when
+  you are certain which recording it is; otherwise leave them empty."""
+
+
+NO_LYRICS = """
+- Do NOT write out song lyrics: give a sung part as one segment with text "[music]".
+- If a passage is a well-known speech, broadcast or recording, transcribe it in your own
+  shortened words instead of verbatim, starting the text with "(paraphrased)"."""
 
 
 def transcribe(ctx: Context) -> None:
-    # TODO: Gemini audio -> timestamped segments (language + English translation for
-    # non-English clips) -> transcript_segments.
-    log.info("TODO transcribe")
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
+    ctx.music = []
+    if not ctx.audio_path.exists():
+        return
+
+    rows: list[dict] = []
+    music: list[MusicPart] = []
+    total = ctx.duration or AUDIO_CHUNK_S
+    offset = 0.0
+    while total - offset >= 1:
+        length = min(AUDIO_CHUNK_S, total - offset)
+        piece = ctx.work / "piece.ogg"
+        _ffmpeg("-v", "error", "-ss", f"{offset:.2f}", "-t", f"{length:.2f}",
+                "-i", str(ctx.audio_path), "-c", "copy", str(piece))
+        audio = gemini.inline(piece.read_bytes(), "audio/ogg")
+        try:
+            result = gemini.generate_json([audio, TRANSCRIBE_PROMPT], TRANSCRIBE_SCHEMA, ctx.usage,
+                                          "transcribe", max_output_tokens=16384)
+        except gemini.GeminiRefused as exc:
+            # Usually song lyrics or a broadcast Gemini won't repeat word for word.
+            log.warning("transcript %s-%s: %s; retrying without lyrics", mmss(offset), mmss(offset + length), exc)
+            try:
+                result = gemini.generate_json([audio, TRANSCRIBE_PROMPT + NO_LYRICS], TRANSCRIBE_SCHEMA,
+                                              ctx.usage, "transcribe", max_output_tokens=16384)
+            except gemini.GeminiRefused:
+                log.warning("transcript %s-%s skipped (declined twice)", mmss(offset), mmss(offset + length))
+                result = {}
+        for s in result.get("segments", []):
+            start, end, words = parse_ts(s.get("start")), parse_ts(s.get("end")), (s.get("text") or "").strip()
+            if start is None or not words:
+                continue
+            end = end if end is not None and end >= start else start + 2
+            language = (s.get("language") or "").strip().lower()[:8] or None
+            translation = (s.get("translation") or "").strip()
+            rows.append({
+                "id": ctx.id,
+                "start": offset + min(start, length),
+                "end": offset + min(end, length),
+                "text": words,
+                "language": language,
+                "translation": translation if translation and language != "en" and translation != words else None,
+            })
+        for m in result.get("music", []):
+            start, end = parse_ts(m.get("start")), parse_ts(m.get("end"))
+            if start is not None and end is not None and end > start:
+                music.append(MusicPart(offset + start, offset + min(end, length),
+                                       (m.get("title") or "").strip(), (m.get("artist") or "").strip()))
+        offset += AUDIO_CHUNK_S
+
+    if rows:
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "INSERT INTO transcript_segments (video_id, start_s, end_s, text, language, translation)"
+                    " VALUES (:id, :start, :end, :text, :language, :translation)"
+                ),
+                rows,
+            )
+    ctx.music = merge_music(music)
+    log.info("transcript: %d segments, %d music stretches", len(rows), len(ctx.music))
+
+
+FRAMES_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "frames": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "frame": {"type": "INTEGER"},
+                    "has_text": {"type": "BOOLEAN"},
+                    "ocr_text": {"type": "STRING"},
+                    "description": {"type": "STRING"},
+                },
+                "required": ["frame", "has_text", "ocr_text", "description"],
+            },
+        }
+    },
+    "required": ["frames"],
+}
+
+FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
+
+- has_text: true only when the frame shows text worth reading: a document, letter, slide,
+  headline, chart, sign, chat or social media screenshot, name caption, information graphic.
+  false when the only text is burned-in subtitles of what is being said, TV channel or programme
+  logos (FOX NEWS, C-SPAN), LIVE / BREAKING NEWS labels, clocks, watermarks, or the buttons and
+  menus of a video player. A news headline or name caption next to such a logo does count.
+- ocr_text: when has_text, the text exactly as shown (keep the original language; add an English
+  translation in [brackets] if it is not English). Otherwise "".
+- description: one plain English sentence on what is shown: people (name them only if a caption
+  or text names them, or they are clearly a well-known public figure), place, landmark,
+  objects, what is happening."""
 
 
 def analyze_frames(ctx: Context) -> None:
-    # TODO: Gemini on batches of keyframes -> has_text, ocr_text, description, landmarks,
-    # tags -> frames. Save a screenshot ONLY when has_text (burned-in subtitles and
-    # channel logos don't count).
-    log.info("TODO analyze_frames")
+    shots_dir = ctx.media / "frames"
+    shutil.rmtree(shots_dir, ignore_errors=True)
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM frames WHERE video_id = :id"), {"id": ctx.id})
+    if not ctx.keyframes:
+        return
+
+    rows: list[dict] = []
+    for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
+        batch = ctx.keyframes[b:b + FRAMES_PER_CALL]
+        parts: list[dict | str] = [FRAMES_PROMPT]
+        for i, kf in enumerate(batch, 1):
+            parts.append(f"Frame {i} (at {mmss(kf.t_s)}):")
+            parts.append(gemini.inline(_jpeg_for_gemini(kf.path), "image/jpeg"))
+        try:
+            result = gemini.generate_json(parts, FRAMES_SCHEMA, ctx.usage, "frames", media_resolution="MEDIUM")
+        except gemini.GeminiRefused as exc:
+            log.warning("frames %s-%s skipped: %s", mmss(batch[0].t_s), mmss(batch[-1].t_s), exc)
+            continue
+        done: set[int] = set()
+        for f in result.get("frames", []):
+            n = f.get("frame")
+            if not isinstance(n, int) or not 1 <= n <= len(batch) or n in done:
+                continue
+            done.add(n)
+            kf = batch[n - 1]
+            ocr = (f.get("ocr_text") or "").strip()
+            has_text = bool(f.get("has_text")) and bool(ocr)
+            shot = None
+            if has_text:
+                shots_dir.mkdir(parents=True, exist_ok=True)
+                name = f"{kf.t_s:08.1f}.jpg"
+                shutil.copyfile(kf.path, shots_dir / name)
+                shot = f"{ctx.id}/frames/{name}"
+            rows.append({
+                "id": ctx.id,
+                "t": kf.t_s,
+                "has_text": has_text,
+                "ocr": ocr if has_text else None,
+                "desc": (f.get("description") or "").strip() or None,
+                "shot": shot,
+            })
+
+    if rows:
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path)"
+                    " VALUES (:id, :t, :has_text, :ocr, :desc, :shot)"
+                ),
+                rows,
+            )
+    log.info("frames: %d analysed, %d with text", len(rows), sum(r["has_text"] for r in rows))
+
+
+def _jpeg_for_gemini(path: Path) -> bytes:
+    with Image.open(path) as img:
+        if img.width > FRAME_SEND_WIDTH:
+            img = img.resize((FRAME_SEND_WIDTH, round(img.height * FRAME_SEND_WIDTH / img.width)))
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "JPEG", quality=80)
+        return buf.getvalue()
 
 
 def identify_music(ctx: Context) -> None:
-    # TODO: music segments from Gemini -> fpcalc (Chromaprint) -> AcoustID lookup -> music_tracks.
-    log.info("TODO identify_music")
+    """Music stretches found while transcribing: looked up by fingerprint on AcoustID when
+    ACOUSTID_API_KEY is set; otherwise only songs Gemini named with certainty are kept."""
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM music_tracks WHERE video_id = :id AND source <> 'member'"), {"id": ctx.id})
+    for old in ctx.media.glob("cover-*.jpg"):
+        old.unlink()
+    rows: list[dict] = []
+    for m in ctx.music:
+        found = _acoustid(ctx, m) if settings.acoustid_api_key else None
+        if found:
+            row = {"start": m.start_s, "end": m.end_s, **found, "source": "acoustid"}
+        elif m.title:
+            row = {"start": m.start_s, "end": m.end_s, "title": m.title, "artist": m.artist or None,
+                   "album": None, "release_group": None, "source": "gemini", "confidence": None}
+        else:
+            continue
+        shop = _itunes_search(row["title"], row["artist"]) or {}
+        row["album"] = shop.get("album") or row["album"]
+        row["id"] = ctx.id
+        row["cover"] = _cover_art(ctx, shop.get("cover_url"), row.get("release_group"))
+        rows.append(row)
+    if rows:
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "INSERT INTO music_tracks (video_id, start_s, end_s, title, artist, album, source, confidence,"
+                    " musicbrainz_release_group, cover_path)"
+                    " VALUES (:id, :start, :end, :title, :artist, :album, :source, :confidence,"
+                    " :release_group, :cover)"
+                ),
+                rows,
+            )
+    log.info("music: %d stretches, %d identified", len(ctx.music), len(rows))
+
+
+def _acoustid(ctx: Context, m: MusicPart) -> dict | None:
+    clip = ctx.work / "music.ogg"
+    _ffmpeg("-v", "error", "-ss", f"{m.start_s:.2f}", "-t", f"{min(m.end_s - m.start_s, 120):.2f}",
+            "-i", str(ctx.audio_path), "-c", "copy", str(clip))
+    fp = subprocess.run(["fpcalc", "-json", str(clip)], capture_output=True, text=True)
+    if fp.returncode != 0:
+        return None
+    info = json.loads(fp.stdout)
+    time.sleep(0.4)  # AcoustID allows 3 requests a second
+    try:
+        # POST, so the client key is in the body rather than the URL.
+        r = httpx.post(
+            "https://api.acoustid.org/v2/lookup",
+            data={"client": settings.acoustid_api_key, "duration": int(info["duration"]),
+                  "fingerprint": info["fingerprint"], "meta": "recordings releasegroups"},
+            timeout=30,
+        )
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning("AcoustID lookup failed: %s", exc)
+        return None
+    if data.get("status") != "ok":
+        # e.g. "invalid API key": lookups need an application key, not the user key.
+        log.warning("AcoustID error: %s", (data.get("error") or {}).get("message", r.status_code))
+        return None
+    results = data.get("results", [])
+    for res in sorted(results, key=lambda x: -x.get("score", 0)):
+        if res.get("score", 0) < 0.5 or not res.get("recordings"):
+            continue
+        rec = res["recordings"][0]
+        if not rec.get("title"):
+            continue
+        album = _pick_album(rec.get("releasegroups") or [])
+        return {
+            "title": rec["title"],
+            "artist": ", ".join(a["name"] for a in rec.get("artists", [])) or None,
+            "album": album.get("title"),
+            "release_group": album.get("id"),
+            "confidence": res["score"],
+        }
+    return None
+
+
+# MusicBrainz asks for a descriptive User-Agent and at most one request a second.
+MB_HEADERS = {"User-Agent": "Lens/1.0 (personal video library)", "Accept": "application/json"}
+
+
+def _album_rank(group: dict, date: str | None = None, status: str | None = "Official") -> tuple:
+    """Lower is better: official releases before bootlegs, albums before EPs and singles,
+    originals before compilations and live albums, then the earliest release."""
+    kind = group.get("type") or group.get("primary-type")
+    extra = group.get("secondarytypes") or group.get("secondary-types") or []
+    return (status != "Official", {"Album": 0, "EP": 1, "Single": 2}.get(kind, 3), len(extra), date or "9999")
+
+
+def _pick_album(groups: list[dict]) -> dict:
+    return min(groups, key=_album_rank) if groups else {}
+
+
+def _same_artist(a: str | None, b: str | None) -> bool:
+    """'The Jimi Hendrix Experience' matches 'Jimi Hendrix'; 'Queen' doesn't match 'Madonna'."""
+    words = lambda x: set(re.findall(r"\w+", slugify(x or "").replace("-", " "))) - {"the", "and", "feat"}  # noqa: E731
+    wa, wb = words(a), words(b)
+    return bool(wa and wb and (wa <= wb or wb <= wa or len(wa & wb) >= 2))
+
+
+def _itunes_search(title: str, artist: str | None) -> dict | None:
+    """Album and cover from Apple's free iTunes Search API: popularity-ranked, so it finds the
+    album a song is known from (Billie Jean -> Thriller) rather than a box set or live album."""
+    time.sleep(0.5)
+    try:
+        r = httpx.get("https://itunes.apple.com/search",
+                      params={"term": f"{title} {artist or ''}".strip(), "entity": "song", "limit": 10}, timeout=20)
+        results = r.json().get("results", []) if r.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        return None
+    for res in results:
+        if artist and not _same_artist(artist, res.get("artistName")):
+            continue
+        if slugify(title)[:12] not in slugify(res.get("trackName", "")):
+            continue
+        art = res.get("artworkUrl100") or ""
+        return {
+            "album": res.get("collectionName"),
+            "cover_url": art.replace("100x100bb", "600x600bb") if art else None,
+        }
+    return None
+
+
+def _cover_art(ctx: Context, url: str | None, release_group: str | None) -> str | None:
+    """Saves the album cover in the video's media folder: from iTunes when found, otherwise
+    from the Cover Art Archive for the MusicBrainz album."""
+    candidates = []
+    if url and url.startswith("https://") and ".mzstatic.com/" in url:
+        candidates.append(url)
+    if release_group and re.fullmatch(r"[0-9a-f-]{36}", release_group):
+        candidates.append(f"https://coverartarchive.org/release-group/{release_group}/front-500")
+    for src in candidates:
+        name = f"cover-{hashlib.sha1(src.encode()).hexdigest()[:16]}.jpg"
+        dest = ctx.media / name
+        if not dest.exists():
+            try:
+                r = httpx.get(src, follow_redirects=True, timeout=30, headers=MB_HEADERS)
+            except httpx.HTTPError:
+                continue
+            if r.status_code != 200 or not r.content.startswith(b"\xff\xd8"):
+                continue
+            ctx.media.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(r.content)
+        return f"{ctx.id}/{name}"
+    return None
+
+
+SUMMARY_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "tags": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "kind": {"type": "STRING", "enum": TAG_KINDS},
+                    "at": {"type": "STRING", "description": "MM:SS where it first comes up, or empty"},
+                },
+                "required": ["name", "kind", "at"],
+            },
+        },
+    },
+    "required": ["summary", "tags"],
+}
+
+SUMMARY_PROMPT = """Below are the title, transcript and on-screen content of one video.
+
+Write:
+- summary: 2 to 4 plain English sentences on what the video is about and what is said or shown.
+  Report claims as claims ("he says…"); don't judge them.
+- tags: up to 12 tags someone would search for: people named in the video, places, landmarks,
+  organisations or events, time periods, and the main topics. Short names in English ("Aruba",
+  "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video" or "news".
+  at = MM:SS where it first comes up, if you can tell."""
 
 
 def summarize_and_tag(ctx: Context) -> None:
-    # TODO: Gemini on transcript + frame results -> summary, chapters, AI tags
-    # (people, places, landmarks, events, periods) -> videos.summary, video_tags.
-    log.info("TODO summarize_and_tag")
+    with engine.connect() as db:
+        series = db.execute(
+            text("SELECT s.name FROM videos v JOIN series s ON s.id = v.series_id WHERE v.id = :id"), {"id": ctx.id}
+        ).scalar()
+        speech = db.execute(
+            text("SELECT start_s, coalesce(translation, text) FROM transcript_segments WHERE video_id = :id ORDER BY start_s"),
+            {"id": ctx.id},
+        ).all()
+        frames = db.execute(
+            text("SELECT t_s, ocr_text, description FROM frames WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
+        ).all()
+    if not speech and not frames:
+        log.info("nothing to summarise")
+        return
+
+    lines = [f"Title: {ctx.video.get('title') or '(none)'}"]
+    if series:
+        lines.append(f"Series: {series}")
+    if ctx.video.get("description"):
+        lines.append(f"Description: {ctx.video['description']}")
+    lines.append("\nTranscript:")
+    lines += [f"[{mmss(t)}] {s}" for t, s in speech] or ["(no speech)"]
+    lines.append("\nOn screen:")
+    for t, ocr, desc in frames:
+        lines.append(f"[{mmss(t)}] {desc or ''}" + (f" Text: {ocr}" if ocr else ""))
+    material = "\n".join(lines)[:400_000]
+
+    try:
+        result = gemini.generate_json([SUMMARY_PROMPT, material], SUMMARY_SCHEMA, ctx.usage, "summary")
+    except gemini.GeminiRefused as exc:
+        log.warning("summary skipped: %s", exc)
+        return
+    summary = (result.get("summary") or "").strip() or None
+
+    with engine.begin() as db:
+        db.execute(text("UPDATE videos SET summary = :s, updated_at = now() WHERE id = :id"), {"s": summary, "id": ctx.id})
+        db.execute(text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai'"), {"id": ctx.id})
+        seen: set[str] = set()
+        for tag in result.get("tags", [])[:12]:
+            name = clean_tag_name(tag.get("name") or "")[:80]
+            slug = slugify(name)
+            if not slug or slug in seen:
+                continue
+            seen.add(slug)
+            kind = tag.get("kind") if tag.get("kind") in TAG_KINDS else "topic"
+            tag_id = db.execute(
+                text(
+                    "INSERT INTO tags (slug, name, kind) VALUES (:slug, :name, :kind)"
+                    " ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug RETURNING id"
+                ),
+                {"slug": slug, "name": name, "kind": kind},
+            ).scalar()
+            db.execute(
+                text(
+                    "INSERT INTO video_tags (video_id, tag_id, source, t_s) VALUES (:v, :t, 'ai', :at)"
+                    " ON CONFLICT (video_id, tag_id, source) DO NOTHING"
+                ),
+                {"v": ctx.id, "t": tag_id, "at": parse_ts(tag.get("at"))},
+            )
+    log.info("summary: %d chars, %d tags", len(summary or ""), len(seen))
+
+
+_embedder = None
+
+
+def _embed_model():
+    global _embedder
+    if _embedder is None:
+        from fastembed import TextEmbedding
+
+        # Downloaded once (~130 MB) into the work volume.
+        _embedder = TextEmbedding("BAAI/bge-small-en-v1.5", cache_dir=str(Path(settings.work_dir) / ".models"),
+                                  threads=2)
+    return _embedder
 
 
 def embed(ctx: Context) -> None:
-    # TODO: chunk transcript/frames/summary, embed with bge-small (fastembed) -> chunks.
-    log.info("TODO embed")
+    """Embeddings (bge-small, runs locally, free) for semantic search and related moments."""
+    with engine.connect() as db:
+        speech = db.execute(
+            text("SELECT start_s, end_s, coalesce(translation, text) FROM transcript_segments"
+                 " WHERE video_id = :id ORDER BY start_s"), {"id": ctx.id}
+        ).all()
+        frames = db.execute(
+            text("SELECT t_s, ocr_text, description FROM frames WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
+        ).all()
+        summary = db.execute(text("SELECT summary FROM videos WHERE id = :id"), {"id": ctx.id}).scalar()
+    chunks = build_chunks([tuple(r) for r in speech], [tuple(r) for r in frames], summary)
+    # Small batches keep memory low (the default of 256 long texts needs well over 1 GB).
+    vectors = list(_embed_model().embed([c["text"] for c in chunks], batch_size=16)) if chunks else []
+    with engine.begin() as db:
+        db.execute(text("DELETE FROM chunks WHERE video_id = :id AND source_type <> 'note'"), {"id": ctx.id})
+        if chunks:
+            db.execute(
+                text(
+                    "INSERT INTO chunks (video_id, source_type, start_s, end_s, text, embedding)"
+                    " VALUES (:id, :type, :start, :end, :text, CAST(:vec AS vector))"
+                ),
+                [
+                    {"id": ctx.id, **c, "vec": "[" + ",".join(f"{x:.6f}" for x in v) + "]"}
+                    for c, v in zip(chunks, vectors)
+                ],
+            )
+    log.info("embeddings: %d chunks", len(chunks))
 
 
 STEPS = [download, probe, thumbnail, extract_audio, extract_keyframes, transcribe,
@@ -124,12 +761,15 @@ def process_video(video_id) -> None:
         video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
     ctx = Context(dict(video))
     ctx.work.mkdir(parents=True, exist_ok=True)
-    _set(ctx.id, status="processing", error=None)
+    if video["status"] != "ready":  # an already watchable video stays visible while re-analysed
+        _set(ctx.id, status="processing", error=None)
     try:
         for step in STEPS:
             log.info("video %s: %s", ctx.id, step.__name__)
             step(ctx)
-        _set(ctx.id, status="ready", processed_at=_now())
+        now = _now()
+        _set(ctx.id, status="ready", processed_at=now, analyzed_at=now)
+        log.info("video %s done: %s", ctx.id, ctx.usage)
     finally:
         shutil.rmtree(ctx.work, ignore_errors=True)  # never keep the full video on disk
 

@@ -12,7 +12,10 @@ import time
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from app.config import settings
+from app import drive
 from app.db import engine
+from app.sync import sync_drive
 from worker import queue
 from worker.pipeline import process_video
 
@@ -23,6 +26,24 @@ IDLE_SLEEP_S = 10
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 
 _stopping = False
+_last_sync = 0.0
+
+
+def _maybe_sync_drive() -> None:
+    """Every DRIVE_SYNC_MINUTES: add videos the script missed and follow series folder moves."""
+    global _last_sync
+    if not (settings.drive_sync_minutes and settings.drive_root_folder_id and drive.is_configured()):
+        return
+    if time.time() - _last_sync < settings.drive_sync_minutes * 60:
+        return
+    _last_sync = time.time()
+    try:
+        log.info(
+            "drive sync: %s",
+            sync_drive(settings.drive_root_folder_id, root_resource_key=settings.drive_root_folder_resource_key or None),
+        )
+    except Exception as exc:  # noqa: BLE001 — a failed sync must not stop video processing
+        log.error("drive sync failed: %s", exc)
 
 
 def _stop(*_):
@@ -43,6 +64,7 @@ def main() -> None:
                 if n := queue.requeue_stale():
                     log.warning("requeued %d stale jobs", n)
                 last_stale_check = time.time()
+            _maybe_sync_drive()
             job = queue.claim(WORKER_ID)
         except DBAPIError as exc:
             # Database restarting, or migrations not applied yet: wait and retry.
@@ -65,7 +87,10 @@ def main() -> None:
             gave_up = queue.fail(job, error)
             with engine.begin() as db:
                 db.execute(
-                    text("UPDATE videos SET status = :s, error = :e, updated_at = now() WHERE id = :id"),
+                    text(
+                        "UPDATE videos SET status = CASE WHEN status = 'ready' THEN status ELSE :s END,"
+                        " error = :e, updated_at = now() WHERE id = :id"
+                    ),
                     {"s": "failed" if gave_up else "pending", "e": error, "id": job["video_id"]},
                 )
 

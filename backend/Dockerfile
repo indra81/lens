@@ -14,6 +14,7 @@ RUN useradd --uid 10001 --create-home lens \
  && mkdir -p /data/media /data/work && chown -R lens /data
 USER lens
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/srv
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api", tags=["community"])
 
 
 def _ensure_video(db: Connection, video_id: UUID) -> None:
-    if not db.execute(text("SELECT 1 FROM videos WHERE id = :id"), {"id": video_id}).first():
+    if not db.execute(text("SELECT 1 FROM videos WHERE id = :id AND removed_at IS NULL"), {"id": video_id}).first():
         raise HTTPException(404, "Video not found")
 
 

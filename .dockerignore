@@ -1,0 +1,8 @@
+# Build context for the nginx image (repo root): never send secrets or bulky folders.
+.env
+secrets/
+certbot/
+**/node_modules
+**/.venv
+**/__pycache__
+.git

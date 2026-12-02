@@ -20,9 +20,20 @@ const noteAtTime = ref(true)
 const busy = ref(false)
 
 const screenshots = computed(() => video.value?.frames.filter((f) => f.screenshot_url) ?? [])
-const visualMoments = computed(() => video.value?.frames.filter((f) => !f.has_text && f.description) ?? [])
 const aiTags = computed(() => video.value?.tags.filter((t) => t.source === 'ai') ?? [])
 const memberTags = computed(() => video.value?.tags.filter((t) => t.source === 'member') ?? [])
+// Position in the series, for "3 of 8" and previous/next links.
+const seriesNav = computed(() => {
+  const s = video.value?.series
+  if (!s) return null
+  const i = s.episodes.findIndex((e) => e.id === props.id)
+  return {
+    ...s,
+    position: i + 1,
+    prev: i > 0 ? s.episodes[i - 1] : null,
+    next: i >= 0 && i < s.episodes.length - 1 ? s.episodes[i + 1] : null,
+  }
+})
 const activeSegment = computed(() =>
   video.value?.transcript.findIndex((s) => now.value >= s.start_s && now.value < s.end_s) ?? -1,
 )
@@ -95,87 +106,215 @@ onMounted(load)
 </script>
 
 <template>
-  <p v-if="error" class="error">{{ error }}</p>
-  <div v-if="video" class="detail">
-    <section class="main-col">
-      <video
-        ref="player"
-        :src="streamUrl"
-        :poster="video.thumbnail_url ?? undefined"
-        controls
-        preload="metadata"
-        class="player"
-        @timeupdate="now = player?.currentTime ?? 0"
-      />
-      <h1>{{ video.title || 'Untitled' }}</h1>
-      <p v-if="video.status !== 'ready'" class="muted">Analysis status: {{ video.status }}</p>
-      <p v-if="video.summary" class="summary">{{ video.summary }}</p>
+  <v-alert v-if="error" type="error" variant="tonal" closable class="mb-4" @click:close="error = ''">{{ error }}</v-alert>
+  <v-skeleton-loader v-if="!video && !error" type="image, heading, paragraph" />
 
-      <div class="tags">
-        <RouterLink v-for="t in aiTags" :key="`ai-${t.id}`" :to="{ path: '/', query: { tag: t.slug } }" class="tag">
+  <v-row v-if="video">
+    <v-col cols="12" lg="8">
+      <div class="player-wrap">
+        <video
+          ref="player"
+          :src="streamUrl"
+          :poster="video.thumbnail_url ?? undefined"
+          controls
+          preload="metadata"
+          class="player"
+          @timeupdate="now = player?.currentTime ?? 0"
+        />
+      </div>
+
+      <!-- Series: where this video sits, with previous / next -->
+      <v-sheet v-if="seriesNav" border rounded="lg" class="d-flex align-center pa-1 mt-3">
+        <v-btn
+          :to="seriesNav.prev ? `/videos/${seriesNav.prev.id}` : undefined"
+          :disabled="!seriesNav.prev"
+          :title="seriesNav.prev?.title"
+          variant="text"
+          prepend-icon="mdi-skip-previous"
+        >
+          Previous
+        </v-btn>
+        <div class="flex-grow-1 text-center text-truncate px-2">
+          <RouterLink :to="`/series/${seriesNav.id}`" class="text-primary font-weight-medium">
+            <v-icon icon="mdi-folder-play-outline" size="small" class="mr-1" />{{ seriesNav.name }}
+          </RouterLink>
+          <span v-if="seriesNav.position > 0" class="text-medium-emphasis">
+            · {{ seriesNav.position }} of {{ seriesNav.episodes.length }}
+          </span>
+        </div>
+        <v-btn
+          :to="seriesNav.next ? `/videos/${seriesNav.next.id}` : undefined"
+          :disabled="!seriesNav.next"
+          :title="seriesNav.next?.title"
+          variant="text"
+          append-icon="mdi-skip-next"
+        >
+          Next
+        </v-btn>
+      </v-sheet>
+
+      <h1 class="text-h5 mt-4 mb-1">{{ video.title || 'Untitled' }}</h1>
+      <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
+        Analysis: {{ video.status }}
+      </v-chip>
+      <p v-if="video.summary" class="text-body-1 mb-3">{{ video.summary }}</p>
+
+      <!-- Tags: AI tags, member tags (removable by their author or an admin), add a tag -->
+      <div class="d-flex flex-wrap align-center ga-2 mb-2">
+        <v-chip
+          v-for="t in aiTags"
+          :key="`ai-${t.id}`"
+          :to="{ path: '/', query: { tag: t.slug } }"
+          variant="tonal"
+          color="primary"
+          prepend-icon="mdi-creation-outline"
+        >
           {{ t.name }}
-        </RouterLink>
-        <span v-for="t in memberTags" :key="`m-${t.id}`" class="tag member" :title="`Added by ${t.created_by_name}`">
-          <RouterLink :to="{ path: '/', query: { tag: t.slug } }">{{ t.name }}</RouterLink>
-          <button v-if="t.created_by === me.sub || me.isAdmin" class="x" title="Remove" @click="removeTag(t.id)">×</button>
-        </span>
-        <form class="inline" @submit.prevent="addTag">
-          <input v-model="newTag" placeholder="Add a tag" maxlength="80" />
-        </form>
+        </v-chip>
+        <v-chip
+          v-for="t in memberTags"
+          :key="`m-${t.id}`"
+          :to="{ path: '/', query: { tag: t.slug } }"
+          variant="tonal"
+          color="secondary"
+          prepend-icon="mdi-account-outline"
+          :closable="t.created_by === me.sub || me.isAdmin"
+          :title="`Added by ${t.created_by_name}`"
+          @click:close.prevent="removeTag(t.id)"
+        >
+          {{ t.name }}
+        </v-chip>
+        <v-text-field
+          v-model="newTag"
+          placeholder="Add a tag"
+          maxlength="80"
+          prepend-inner-icon="mdi-tag-plus-outline"
+          density="compact"
+          max-width="200"
+          rounded="pill"
+          :loading="busy"
+          @keydown.enter="addTag"
+        />
       </div>
 
-      <h2 v-if="screenshots.length">Text on screen</h2>
-      <div class="shots">
-        <figure v-for="f in screenshots" :key="f.id" @click="seek(f.t_s)">
-          <img :src="f.screenshot_url!" :alt="f.ocr_text ?? ''" loading="lazy" />
-          <figcaption><span class="time">{{ formatTime(f.t_s) }}</span> {{ f.ocr_text }}</figcaption>
-        </figure>
+      <template v-if="screenshots.length">
+        <h2 class="section-title"><v-icon icon="mdi-text-box-outline" class="mr-2" />Text on screen</h2>
+        <v-row dense>
+          <v-col v-for="f in screenshots" :key="f.id" cols="12" sm="6" md="4">
+            <v-card variant="flat" border class="h-100" @click="seek(f.t_s)">
+              <v-img :src="f.screenshot_url!" :alt="f.ocr_text ?? ''" aspect-ratio="16/9" cover />
+              <v-card-text class="pa-2 text-body-2">
+                <v-chip size="x-small" variant="tonal" color="primary" class="mr-1">{{ formatTime(f.t_s) }}</v-chip>
+                <span class="clamp-4">{{ f.ocr_text }}</span>
+              </v-card-text>
+            </v-card>
+          </v-col>
+        </v-row>
+      </template>
+
+      <template v-if="video.music.length">
+        <h2 class="section-title"><v-icon icon="mdi-music-note-outline" class="mr-2" />Music</h2>
+        <v-card variant="flat" border>
+          <v-list class="py-0">
+            <template v-for="(m, i) in video.music" :key="i">
+              <v-divider v-if="i" />
+              <v-list-item class="py-2" @click="m.start_s != null && seek(m.start_s)">
+                <template #prepend>
+                  <v-avatar size="56" rounded="lg" color="surface-variant" class="mr-3">
+                    <v-img v-if="m.cover_url" :src="m.cover_url" :alt="m.album ?? 'Album cover'" cover />
+                    <v-icon v-else icon="mdi-music" />
+                  </v-avatar>
+                </template>
+                <v-list-item-title class="font-weight-medium text-wrap">{{ m.title ?? 'Unknown title' }}</v-list-item-title>
+                <v-list-item-subtitle>{{ m.artist ?? 'Unknown artist' }}</v-list-item-subtitle>
+                <v-list-item-subtitle v-if="m.album" class="text-caption">{{ m.album }}</v-list-item-subtitle>
+                <template #append>
+                  <div class="d-flex align-center ga-1">
+                    <v-chip v-if="m.start_s != null" size="x-small" variant="tonal" color="primary">{{ formatTime(m.start_s) }}</v-chip>
+                    <v-btn
+                      v-if="m.musicbrainz_url"
+                      :href="m.musicbrainz_url"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      icon="mdi-open-in-new"
+                      size="x-small"
+                      variant="text"
+                      title="Album on MusicBrainz"
+                      @click.stop
+                    />
+                  </div>
+                </template>
+              </v-list-item>
+            </template>
+          </v-list>
+        </v-card>
+      </template>
+
+      <h2 class="section-title"><v-icon icon="mdi-note-text-outline" class="mr-2" />Notes</h2>
+      <v-card variant="flat" border class="mb-3">
+        <v-list v-if="video.notes.length" class="py-0">
+          <template v-for="(n, i) in video.notes" :key="n.id">
+            <v-divider v-if="i" />
+            <v-list-item class="py-2">
+              <div class="d-flex align-center ga-2 mb-1">
+                <v-chip
+                  v-if="n.t_s != null"
+                  size="x-small"
+                  variant="tonal"
+                  color="primary"
+                  prepend-icon="mdi-play"
+                  @click="seek(n.t_s)"
+                >
+                  {{ formatTime(n.t_s) }}
+                </v-chip>
+                <span class="text-body-2 font-weight-medium">{{ n.author_name }}</span>
+                <v-spacer />
+                <v-btn
+                  v-if="n.author_sub === me.sub || me.isAdmin"
+                  icon="mdi-delete-outline"
+                  size="x-small"
+                  variant="text"
+                  title="Delete note"
+                  @click="deleteNote(n.id)"
+                />
+              </div>
+              <div class="note-body text-body-2">{{ n.body }}</div>
+            </v-list-item>
+          </template>
+        </v-list>
+        <v-card-text v-else class="text-medium-emphasis">No notes yet.</v-card-text>
+      </v-card>
+      <v-textarea v-model="newNote" rows="3" auto-grow maxlength="10000" placeholder="Add a note for all members" />
+      <div class="d-flex align-center ga-2 mt-2">
+        <v-checkbox-btn v-if="now > 0" v-model="noteAtTime" :label="`at ${formatTime(now)}`" density="compact" />
+        <v-spacer />
+        <v-btn color="primary" :disabled="busy || !newNote.trim()" :loading="busy" prepend-icon="mdi-send" @click="addNote">
+          Add note
+        </v-btn>
       </div>
+    </v-col>
 
-      <h2 v-if="visualMoments.length">What's shown</h2>
-      <ul class="moments">
-        <li v-for="f in visualMoments" :key="f.id">
-          <button class="time" @click="seek(f.t_s)">{{ formatTime(f.t_s) }}</button> {{ f.description }}
-        </li>
-      </ul>
-
-      <h2 v-if="video.music.length">Music</h2>
-      <ul class="moments">
-        <li v-for="(m, i) in video.music" :key="i">
-          <button v-if="m.start_s != null" class="time" @click="seek(m.start_s)">{{ formatTime(m.start_s) }}</button>
-          <strong>{{ m.title ?? 'Unknown title' }}</strong> — {{ m.artist ?? 'unknown artist' }}
-        </li>
-      </ul>
-
-      <h2>Notes</h2>
-      <ul class="notes">
-        <li v-for="n in video.notes" :key="n.id">
-          <button v-if="n.t_s != null" class="time" @click="seek(n.t_s)">{{ formatTime(n.t_s) }}</button>
-          <span class="author">{{ n.author_name }}</span>
-          <p>{{ n.body }}</p>
-          <button v-if="n.author_sub === me.sub || me.isAdmin" class="link small" @click="deleteNote(n.id)">Delete</button>
-        </li>
-      </ul>
-      <form class="note-form" @submit.prevent="addNote">
-        <textarea v-model="newNote" rows="3" maxlength="10000" placeholder="Add a note for all members" />
-        <label v-if="now > 0"><input v-model="noteAtTime" type="checkbox" /> at {{ formatTime(now) }}</label>
-        <button :disabled="busy || !newNote.trim()">Add note</button>
-      </form>
-    </section>
-
-    <aside class="transcript">
-      <h2>Transcript</h2>
-      <p v-if="!video.transcript.length" class="muted">No transcript yet.</p>
-      <p
-        v-for="(s, i) in video.transcript"
-        :key="i"
-        :class="{ active: i === activeSegment }"
-        @click="seek(s.start_s)"
-      >
-        <span class="time">{{ formatTime(s.start_s) }}</span>
-        {{ s.text }}
-        <em v-if="s.translation" class="translation">{{ s.translation }}</em>
-      </p>
-    </aside>
-  </div>
+    <!-- Transcript: follows playback, click a line to jump there -->
+    <v-col cols="12" lg="4">
+      <v-card variant="flat" border class="transcript">
+        <v-card-title class="d-flex align-center text-subtitle-1">
+          <v-icon icon="mdi-subtitles-outline" class="mr-2" />Transcript
+        </v-card-title>
+        <v-divider />
+        <div class="transcript-body">
+          <p v-if="!video.transcript.length" class="text-medium-emphasis pa-4">No transcript yet.</p>
+          <div
+            v-for="(s, i) in video.transcript"
+            :key="i"
+            :class="['segment', { active: i === activeSegment }]"
+            @click="seek(s.start_s)"
+          >
+            <span class="seg-time">{{ formatTime(s.start_s) }}</span>
+            <span>{{ s.text }}</span>
+            <em v-if="s.translation" class="translation">{{ s.translation }}</em>
+          </div>
+        </div>
+      </v-card>
+    </v-col>
+  </v-row>
 </template>
