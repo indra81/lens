@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api, formatTime, type VideoSummary } from '../api'
 import ThumbCard from '../components/ThumbCard.vue'
 
 const route = useRoute()
+const router = useRouter()
+const query = ref('')
+
+function search() {
+  if (query.value.trim().length >= 2) router.push({ path: '/search', query: { q: query.value.trim() } })
+}
 const tag = (route.query.tag as string) || undefined
 const videos = ref<VideoSummary[]>([])
 const total = ref(0)
@@ -29,13 +35,40 @@ onMounted(() => load())
 </script>
 
 <template>
-  <div class="d-flex align-center flex-wrap ga-2 mb-4">
-    <h1 class="text-h5">Videos</h1>
-    <v-chip v-if="tag" closable color="primary" prepend-icon="mdi-tag-outline" @click:close="$router.push('/')">
+  <v-sheet v-if="!tag" class="hero px-6 px-md-12 py-10 py-md-14 mb-8" theme="dark">
+    <v-icon icon="mdi-aperture" size="320" class="hero-mark" />
+    <div class="text-overline text-primary mb-2">Video study library</div>
+    <h1 class="hero-title text-h4 text-md-h3 mb-4">Find any moment</h1>
+    <p class="text-body-1 mb-6" style="max-width: 560px; opacity: 0.85">
+      Search what is said, shown on screen or written in notes across
+      {{ total ? total.toLocaleString() : 'all' }} videos.
+    </p>
+    <v-text-field
+      v-model="query"
+      class="hero-search"
+      placeholder="Try a name, a place or a phrase…"
+      prepend-inner-icon="mdi-magnify"
+      variant="solo"
+      density="comfortable"
+      bg-color="white"
+      base-color="black"
+      color="black"
+      single-line
+      @keydown.enter="search"
+    >
+      <template #append-inner>
+        <v-btn color="primary" variant="flat" @click="search">Search</v-btn>
+      </template>
+    </v-text-field>
+  </v-sheet>
+
+  <div class="d-flex align-end flex-wrap ga-2 mb-5">
+    <h1 class="page-title">{{ tag ? 'Videos' : 'Latest videos' }}</h1>
+    <v-chip v-if="tag" closable color="primary" prepend-icon="mdi-tag-outline" class="mb-2" @click:close="$router.push('/')">
       {{ tag }}
     </v-chip>
     <v-spacer />
-    <span v-if="total" class="text-body-2 text-medium-emphasis">{{ total }} videos</span>
+    <span v-if="total" class="text-body-2 text-medium-emphasis mb-2">{{ total.toLocaleString() }} videos</span>
   </div>
 
   <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>

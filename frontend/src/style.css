@@ -6,7 +6,38 @@ a { color: inherit; text-decoration: none; }
 mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding: 0 1px; }
 
 .page { max-width: 1400px; }
-.brand { display: inline-flex; align-items: center; font-weight: 700; letter-spacing: 0.02em; }
+/* Zero Theme Pro look: Work Sans headings, wide letter spacing, short accent line under titles */
+.brand { display: inline-flex; align-items: center; }
+.brand-name {
+  font-family: 'Work Sans', sans-serif; font-weight: 900; text-transform: uppercase;
+  letter-spacing: 0.25rem; font-size: 1.35rem;
+}
+#app-footer .brand-name { font-size: 0.9rem; }
+#app-bar .v-tab { letter-spacing: 0.1rem; }
+#app-bar .v-tab::before { display: none; }          /* no hover wash, like the theme */
+#app-bar .v-tab__slider { max-width: 24px; margin: 0 auto; height: 3px; }
+
+.page-title, .section-title {
+  position: relative; font-family: 'Work Sans', sans-serif; font-weight: 700;
+  text-transform: uppercase; padding-bottom: 0.6rem;
+}
+.page-title { font-size: 1.5rem; letter-spacing: 0.1875rem; }
+.page-title::after, .section-title::after {
+  content: ''; position: absolute; left: 0; bottom: 0; width: 28px; height: 3px;
+  background: rgb(var(--v-theme-primary));
+}
+
+/* Home hero: navy band, as in the theme's hero sections */
+.hero {
+  background: linear-gradient(120deg, #050b1f 0%, #0b1c3d 55%, #204165 100%);
+  color: #fff; position: relative; overflow: hidden;
+}
+.hero-mark { position: absolute; right: -60px; top: -60px; opacity: 0.06; }
+.hero-title {
+  font-family: 'Work Sans', sans-serif; font-weight: 900; text-transform: uppercase;
+  letter-spacing: 0.3rem; line-height: 1.1;
+}
+.hero-search { max-width: 620px; }
 .search { max-width: 460px; min-width: 160px; }
 
 /* Cards with a 16:9 thumbnail */
@@ -16,16 +47,19 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 .ep-number { width: 2rem; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Video page */
-.player-wrap { border-radius: 12px; overflow: hidden; background: #000; }
+.player-wrap { overflow: hidden; background: #000; }
 .player { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
-.section-title { display: flex; align-items: center; font-size: 1.05rem; font-weight: 600; margin: 1.75rem 0 0.75rem; }
+.section-title { display: flex; align-items: center; font-size: 0.95rem; letter-spacing: 0.1875rem; margin: 2rem 0 1rem; }
 .note-body { white-space: pre-wrap; }
 
-.transcript { position: sticky; top: 76px; }
-.transcript-body { max-height: calc(100vh - 170px); overflow-y: auto; padding: 0.5rem; }
+.transcript { position: sticky; top: 96px; }
+.transcript-body { max-height: calc(100vh - 190px); overflow-y: auto; padding: 0.5rem; }
 .segment { cursor: pointer; padding: 0.35rem 0.5rem; border-radius: 6px; line-height: 1.45; font-size: 0.92rem; }
 .segment:hover { background: rgba(var(--v-theme-on-surface), 0.05); }
 .segment.active { background: rgba(var(--v-theme-primary), 0.14); }
 .seg-time { color: rgb(var(--v-theme-primary)); font-variant-numeric: tabular-nums; font-size: 0.8rem; margin-right: 0.5rem; }
 .translation { display: block; opacity: 0.7; font-size: 0.85rem; }
 @media (max-width: 1279px) { .transcript { position: static; } .transcript-body { max-height: 420px; } }
+
+/* Titles of videos and series are content, often long: no wide heading spacing */
+.content-title { letter-spacing: 0.01em !important; line-height: 1.3; }

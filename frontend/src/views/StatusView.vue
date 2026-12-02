@@ -52,7 +52,7 @@ onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <h1 class="text-h5 mb-4">Processing</h1>
+  <h1 class="page-title mb-6">Processing</h1>
   <v-alert v-if="!me.isAdmin" type="warning" variant="tonal">Only admins can see this page.</v-alert>
   <v-alert v-else-if="error" type="error" variant="tonal">{{ error }}</v-alert>
   <v-skeleton-loader v-else-if="!status" type="card" />

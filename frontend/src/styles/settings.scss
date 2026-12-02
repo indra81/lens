@@ -1,0 +1,12 @@
+// Vuetify settings, after the Zero Theme Pro look: PT Sans for text, Work Sans for headings,
+// headings bold and widely spaced.
+@use 'vuetify/settings' with (
+  $body-font-family: ('PT Sans', sans-serif),
+  $heading-font-family: ('Work Sans', sans-serif),
+  $typography: (
+    'h4': ('letter-spacing': 0.1875rem, 'weight': 900),
+    'h5': ('letter-spacing': 0.1875rem, 'weight': 700),
+    'h6': ('letter-spacing': 0.1875rem, 'size': 1rem, 'weight': 700),
+    'body-1': ('size': 0.9375rem),
+  )
+);

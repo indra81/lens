@@ -26,7 +26,7 @@ onMounted(async () => {
 
 <template>
   <div class="d-flex align-center flex-wrap ga-3 mb-4">
-    <h1 class="text-h5">Series</h1>
+    <h1 class="page-title">Series</h1>
     <span v-if="series.length" class="text-body-2 text-medium-emphasis">{{ series.length }}</span>
     <v-spacer />
     <v-text-field v-model="filter" placeholder="Filter series" prepend-inner-icon="mdi-filter-outline" max-width="280" clearable />

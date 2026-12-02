@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/pt-sans": "5.1.1",
+    "@fontsource/work-sans": "5.1.1",
     "@mdi/font": "7.4.47",
     "keycloak-js": "^26.0.7",
     "vue": "^3.5.13",
@@ -17,6 +19,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",
+    "sass": "1.83.4",
     "typescript": "~5.6.3",
     "vite": "^6.0.5",
     "vite-plugin-vuetify": "2.0.4",

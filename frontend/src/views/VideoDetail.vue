@@ -153,7 +153,7 @@ onMounted(load)
         </v-btn>
       </v-sheet>
 
-      <h1 class="text-h5 mt-4 mb-1">{{ video.title || 'Untitled' }}</h1>
+      <h1 class="text-h5 content-title mt-4 mb-1">{{ video.title || 'Untitled' }}</h1>
       <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
         Analysis: {{ video.status }}
       </v-chip>

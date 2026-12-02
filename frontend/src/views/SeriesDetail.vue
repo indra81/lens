@@ -22,7 +22,7 @@ onMounted(async () => {
   <v-skeleton-loader v-else-if="!series" type="heading, list-item-avatar-two-line@4" />
   <template v-else>
     <v-btn to="/series" variant="text" prepend-icon="mdi-arrow-left" class="mb-2 px-1">All series</v-btn>
-    <h1 class="text-h5 mb-1">{{ series.name }}</h1>
+    <h1 class="text-h5 content-title mb-1">{{ series.name }}</h1>
     <p class="text-body-2 text-medium-emphasis mb-4">
       {{ series.episodes.length }} {{ series.episodes.length === 1 ? 'video' : 'videos' }}
       <template v-if="totalDuration"> · {{ formatTime(totalDuration) }}</template>

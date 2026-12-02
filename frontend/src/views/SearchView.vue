@@ -55,15 +55,15 @@ watch(
 </script>
 
 <template>
-  <h1 class="text-h5 mb-4">Results for “{{ q }}”</h1>
+  <h1 class="page-title mb-6">Results for “{{ q }}”</h1>
   <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
   <v-skeleton-loader v-else-if="loading" type="list-item-three-line@4" />
   <v-alert v-else-if="!videos.length && !moments.length" type="info" variant="tonal">Nothing found.</v-alert>
 
   <template v-else>
     <section v-if="videos.length" class="mb-6">
-      <h2 class="text-subtitle-1 font-weight-medium mb-2">
-        Videos <span class="text-medium-emphasis">{{ videos.length }}</span>
+      <h2 class="section-title mt-0">
+        Videos <span class="text-medium-emphasis ml-2">{{ videos.length }}</span>
       </h2>
       <v-row dense>
         <v-col v-for="v in shownVideos" :key="v.video_id" cols="12" sm="6" md="4" lg="3">
@@ -84,8 +84,8 @@ watch(
     </section>
 
     <section v-if="moments.length">
-      <h2 class="text-subtitle-1 font-weight-medium mb-2">
-        Moments <span class="text-medium-emphasis">{{ moments.length }}</span>
+      <h2 class="section-title mt-0">
+        Moments <span class="text-medium-emphasis ml-2">{{ moments.length }}</span>
       </h2>
       <v-card v-for="(h, i) in moments" :key="i" variant="flat" border class="mb-3"
         :to="{ path: `/videos/${h.video_id}`, query: h.t_s != null ? { t: Math.floor(h.t_s) } : {} }">
