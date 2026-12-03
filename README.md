@@ -337,8 +337,8 @@ a registration token (valid for an hour). On the server, as `deploy`:
 
 ```bash
 sudo -iu deploy
-mkdir -p ~/actions-runner && cd ~/actions-runner
-# the "Download" commands from the GitHub page (curl … and tar xzf …), then:
+# the "Download" commands from the GitHub page, from the home folder: they create
+# ~/actions-runner themselves (mkdir actions-runner && cd actions-runner, curl …, tar xzf …), then:
 ./config.sh --url https://github.com/<owner>/lens --token <token from the page> \
   --name lens-ec2 --labels lens --unattended
 exit
