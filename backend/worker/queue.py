@@ -61,6 +61,25 @@ def fail(job: dict, error: str) -> bool:
     return give_up
 
 
+def release(job: dict) -> None:
+    """Puts a job back in the queue as if it hadn't been tried (e.g. after a network outage)."""
+    with engine.begin() as db:
+        db.execute(
+            text(
+                """
+                UPDATE jobs SET status = 'queued', locked_at = NULL, locked_by = NULL,
+                                attempts = greatest(attempts - 1, 0), run_after = now()
+                WHERE id = :id
+                """
+            ),
+            {"id": job["id"]},
+        )
+        db.execute(
+            text("UPDATE videos SET status = 'pending', updated_at = now() WHERE id = :id AND status <> 'ready'"),
+            {"id": job["video_id"]},
+        )
+
+
 def requeue_stale() -> int:
     with engine.begin() as db:
         return db.execute(

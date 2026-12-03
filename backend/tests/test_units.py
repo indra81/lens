@@ -136,3 +136,30 @@ def test_clean_subject():
     assert clean_subject("Eye of Providence on the dollar bill", "symbol") == (
         "Eye of Providence on the dollar bill", "symbol")
     assert clean_subject("Statue", "person") == (None, None)   # people are never subjects
+
+
+def test_online_check(monkeypatch):
+    import socket
+
+    from worker import main
+
+    class Conn:
+        def close(self):
+            pass
+
+    def refuse(addr, timeout):
+        raise OSError("no route")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    assert main.online() is False
+    tried = []
+
+    def second_works(addr, timeout):
+        tried.append(addr[0])
+        if len(tried) == 1:
+            raise OSError("dns")
+        return Conn()
+
+    monkeypatch.setattr(socket, "create_connection", second_works)
+    assert main.online(("a.example", "b.example")) is True
+    assert tried == ["a.example", "b.example"]

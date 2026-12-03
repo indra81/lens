@@ -23,7 +23,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("worker")
 
 IDLE_SLEEP_S = 10
+OFFLINE_SLEEP_S = 30
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+# Every job needs these: Drive for the video, Gemini for the analysis.
+ONLINE_CHECK_HOSTS = ("www.googleapis.com", "generativelanguage.googleapis.com")
 
 _stopping = False
 _last_sync = 0.0
@@ -46,6 +49,30 @@ def _maybe_sync_drive() -> None:
         log.error("drive sync failed: %s", exc)
 
 
+def online(hosts=ONLINE_CHECK_HOSTS, timeout: float = 5) -> bool:
+    """True when the internet is reachable: a TCP connection to any of the hosts works.
+
+    Lets the worker tell a network outage (laptop offline or just woken up, wifi down) from a
+    real failure, so an outage doesn't use up the videos' attempts."""
+    for host in hosts:
+        try:
+            socket.create_connection((host, 443), timeout=timeout).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def _wait_until_online() -> None:
+    if online():
+        return
+    log.warning("offline: no internet, waiting before taking the next video")
+    while not _stopping and not online():
+        time.sleep(OFFLINE_SLEEP_S)
+    if not _stopping:
+        log.info("back online")
+
+
 def _stop(*_):
     global _stopping
     log.info("stopping after the current job")
@@ -64,6 +91,9 @@ def main() -> None:
                 if n := queue.requeue_stale():
                     log.warning("requeued %d stale jobs", n)
                 last_stale_check = time.time()
+            _wait_until_online()
+            if _stopping:
+                break
             _maybe_sync_drive()
             job = queue.claim(WORKER_ID)
         except DBAPIError as exc:
@@ -82,6 +112,13 @@ def main() -> None:
             queue.complete(job["id"])
             log.info("job %s done", job["id"])
         except Exception as exc:  # noqa: BLE001 — any failure goes back to the queue
+            if not online():
+                # The network went away during the job: not the video's fault. Back in the
+                # queue without using up an attempt; the loop waits until we're online again.
+                log.warning("job %s interrupted by a network outage (%s); it will run again",
+                            job["id"], type(exc).__name__)
+                queue.release(job)
+                continue
             log.exception("job %s failed", job["id"])
             error = f"{type(exc).__name__}: {exc}"[:2000]
             gave_up = queue.fail(job, error)
