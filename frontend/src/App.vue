@@ -5,6 +5,7 @@ import { useDisplay, useTheme } from 'vuetify'
 import { currentUser, keycloak } from './auth'
 import { toggleTheme } from './vuetify'
 import { APP_NAME } from './config'
+import LogoMark from './components/LogoMark.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -60,7 +61,7 @@ const initials = user.name
     <v-app-bar id="app-bar" height="80" flat>
       <v-app-bar-nav-icon v-if="smAndDown" @click="drawer = !drawer" />
       <RouterLink to="/" class="brand ml-4 mr-8">
-        <v-icon icon="mdi-aperture" color="primary" size="34" class="mr-2" />
+        <LogoMark :size="40" class="mr-3" />
         <span class="brand-name">{{ APP_NAME }}</span>
       </RouterLink>
 
@@ -134,6 +135,7 @@ const initials = user.name
 
     <v-footer id="app-footer" color="black" class="flex-grow-0">
       <v-container class="page d-flex flex-wrap align-center ga-2 py-4">
+        <LogoMark :size="22" class="mr-2" />
         <span class="brand-name text-body-2">{{ APP_NAME }}</span>
         <span class="text-body-2 text-medium-emphasis">Video study library</span>
         <v-spacer />
