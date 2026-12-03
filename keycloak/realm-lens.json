@@ -1,6 +1,6 @@
 {
   "realm": "lens",
-  "displayName": "Lens",
+  "displayName": "${APP_NAME}",
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,

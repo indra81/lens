@@ -129,7 +129,7 @@ def register_with_lens(drive_file: dict, telegram_message_id: int, channel: str,
     token = requests.post(KEYCLOAK_TOKEN_URL, data={
         "grant_type": "client_credentials",
         "client_id": "lens-ingest",
-        "client_secret": LENS_INGEST_CLIENT_SECRET,   # same value as in /opt/lens/.env
+        "client_secret": LENS_INGEST_CLIENT_SECRET,   # the LENS_INGEST_CLIENT_SECRET GitHub secret
     }, timeout=10).json()["access_token"]
 
     r = requests.post(LENS_INGEST_URL, headers={"Authorization": f"Bearer {token}"}, json={
@@ -156,8 +156,125 @@ picks up anything that was missed.
   still shared "anyone with the link" remain reachable through those Drive links.
 - Search snippets contain member-written text; the frontend escapes them before
   highlighting (`SearchView.vue`). Keep it that way.
-- The Keycloak admin console is reachable publicly at `/admin`. Consider limiting it to
-  your IP in `nginx/templates/default.conf.template`.
+- The Keycloak admin console is reachable publicly at `/admin`. Use a long admin password
+  and turn on two-factor sign-in for it (master realm → Users → admin → Required user
+  actions → Configure OTP).
+
+## Keycloak on the server
+
+Keycloak runs as its own container. nginx sends `https://<AUTH_DOMAIN>` to it. It keeps
+everything (users, passwords, roles, realm settings) in its own `keycloak` database, which
+sits in the same Postgres container and volume as `lens`. On the first start it imports
+`keycloak/realm-lens.json` and creates the admin user from `KEYCLOAK_ADMIN_*`. After that the
+database is the only copy, so it is in the nightly backup together with `lens`.
+
+## Backups
+
+Every night `scripts/backup.sh` dumps both databases (`lens` and `keycloak`, one right after
+the other) and the media volume, and uploads them to S3 as `lens/<time>/`. An S3 rule deletes
+them after 14 days. The server writes to S3 through an IAM role on the instance, so no AWS keys
+are stored on it. The role can't delete objects, so someone who breaks into the server can't
+erase the backups. EBS snapshots of the whole disk are a second layer.
+
+### One-time setup
+
+**1. Bucket** (S3 → Create bucket, in the server's region): leave *Block all public access*
+and the default encryption on. Under Management → *Create lifecycle rule*: prefix `lens/`,
+*Expire current versions of objects* after 14 days.
+
+**2. IAM role** (IAM → Roles → Create role → AWS service, EC2), with this inline policy
+(replace `<bucket>`), then EC2 → the instance → Actions → Security → *Modify IAM role*:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": "arn:aws:s3:::<bucket>/lens/*" },
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::<bucket>" }
+  ]
+}
+```
+
+**3. AWS CLI on the server, the bucket name, a first backup:**
+
+```bash
+sudo snap install aws-cli --classic                # on the server
+gh variable set BACKUP_S3_BUCKET --body <bucket>   # on the Mac, then redeploy the current tag
+make backup && make backup-list                    # on the server, in /opt/lens
+make restore BACKUP=<time from the list> ARGS=--check
+```
+
+`--check` restores into scratch databases, prints the numbers next to the live ones, and drops
+them again. It changes nothing, so it's worth repeating now and then.
+
+**4. Nightly**, via `crontab -e` on the server (after the 03:00 certificate renewal):
+
+```
+30 3 * * * cd /opt/lens && scripts/backup.sh >> $HOME/lens-backup.log 2>&1
+```
+
+**5. EBS snapshots** (EC2 → Lifecycle Manager → Create policy → EBS snapshot policy): target
+the server's volume by a tag (e.g. `Backup=lens`), daily, keep 7. They cover what the dumps
+don't: certificates, `.env`, crontab.
+
+### Restoring
+
+```bash
+make backup-list
+make restore BACKUP=2026-12-03T0330Z
+```
+
+This replaces both databases and puts the media back. api, worker and keycloak are stopped
+meanwhile; the worker finishes its current video first. Members keep their accounts as they
+were at backup time.
+
+## Moving the data to the server
+
+The Mac analyses the existing library (about 1,200 videos); the server takes over afterwards and
+only handles new videos. New uploads (the x-download-videos scripts) reach the server through
+the Drive sync every `DRIVE_SYNC_MINUTES`, as long as their upload folder is inside
+`DRIVE_ROOT_FOLDER_ID`, or straight away with the ingest call (see *Connecting the
+Telegram/Drive script*).
+
+What moves: the `lens` database (videos, series, transcripts, screenshots, music, tags, notes,
+search index, job queue) and the media volume (thumbnails, screenshots, album covers). The
+videos themselves stay in Drive. Keycloak users are not copied: create them again on the server.
+Notes and tags made locally keep their author's name, but only an admin can remove them there.
+
+**1. Keep the server from analysing the library itself.** Before the first release, turn its
+Drive sync off, so it doesn't add and queue all videos a second time (and pay Gemini twice):
+
+```bash
+gh variable set DRIVE_SYNC_MINUTES --body 0
+make release VERSION=v1.0.0          # first deploy: creates the empty database and volumes
+```
+
+**2. On the Mac**, once `make status` shows nothing left (or earlier: whatever is still queued
+continues on the server):
+
+```bash
+make worker-stop                     # finishes the current video, then stops processing and Drive syncs
+make export-data                     # backups/lens.dump and backups/media.tar
+rsync -av --progress backups/ ubuntu@<server>:/opt/lens/backups/
+```
+
+**3. On the server:**
+
+```bash
+cd /opt/lens && make import-data     # stops api/worker, restores, starts them again
+make status                          # same numbers as on the Mac
+rm -r backups
+```
+
+**4. Turn the server's Drive sync on** and redeploy the same tag (Actions → Deploy → *Run
+workflow*, tag `v1.0.0`):
+
+```bash
+gh variable set DRIVE_SYNC_MINUTES --body 30
+```
+
+From then on leave the Mac's worker stopped (`make worker-stop`), or both machines analyse
+every new video. The local stack can keep running for development.
 
 ## CI/CD (GitHub Actions)
 
@@ -223,7 +340,7 @@ make github-secrets
 | Kind | Names |
 |---|---|
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_ROOT_FOLDER_RESOURCE_KEY`, `DRIVE_SYNC_MINUTES` |
+| Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET` |
 
 The database passwords only take effect when the database is first created; changing them
 later also needs an `ALTER USER` in Postgres.

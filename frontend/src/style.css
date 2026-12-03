@@ -2,6 +2,10 @@
 :root { --lens-mark: #fff1a8; }
 .v-theme--dark { --lens-mark: #6b5f1f; }
 
+/* PT Sans runs small: 18px base instead of 16px. Vuetify's text sizes are in rem, so this
+   enlarges all text at once. */
+html { font-size: 112.5%; }
+
 a { color: inherit; text-decoration: none; }
 mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding: 0 1px; }
 

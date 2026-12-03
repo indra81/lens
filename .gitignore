@@ -10,3 +10,4 @@ __pycache__/
 secrets/
 # Written on the server by the deploy workflow
 deploy.env
+backups/

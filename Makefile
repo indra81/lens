@@ -10,7 +10,7 @@ SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
 .PHONY: help up down restart logs ps frontend frontend-install test psql migrate shell \
-        prod-up prod-down prod-logs prod-ps release github-secrets cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status
+        prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -98,6 +98,34 @@ release: ## Deploy: tag main and push the tag, which starts the GitHub deploy (V
 
 github-secrets: ## Copy .env and the Drive key into the GitHub secrets/variables [ENV_FILE=.env]
 	scripts/github-secrets.sh $(ENV_FILE)
+
+backup: ## Server: dump both databases and the media to S3 (BACKUP_S3_BUCKET; cron runs this nightly)
+	scripts/backup.sh $(ARGS)
+
+backup-list: ## Server: list the backups in S3
+	@aws s3 ls "s3://$$(sed -n 's/^BACKUP_S3_BUCKET=//p' .env)/lens/"
+
+restore: ## Server: restore a backup (BACKUP=<time or folder>) [ARGS=--check to only test it]
+	@test -n "$(BACKUP)" || { echo "Usage: make restore BACKUP=2026-12-03T0330Z [ARGS=--check]"; exit 1; }
+	scripts/restore.sh "$(BACKUP)" $(ARGS)
+
+# Moving the analysed library from the Mac to the server (README: "Moving the data to the server").
+# Only the lens database and media (thumbnails, screenshots, covers); Keycloak users are not copied.
+export-data: ## Mac: write the lens database and media to backups/ (run make worker-stop first)
+	@mkdir -p backups
+	docker compose exec -T db sh -c 'pg_dump -U "$$POSTGRES_USER" -d lens -Fc' > backups/lens.dump
+	docker compose exec -T api tar -C /data/media -cf - . > backups/media.tar
+	@ls -lh backups/lens.dump backups/media.tar
+
+import-data: ## Server: replace the lens database and media with backups/ from export-data
+	@test -f backups/lens.dump && test -f backups/media.tar || { echo "Copy backups/lens.dump and backups/media.tar here first"; exit 1; }
+	$(PROD) stop -t 600 worker
+	$(PROD) stop api
+	$(PROD) exec -T db sh -c 'pg_restore -U "$$POSTGRES_USER" -d lens --clean --if-exists --no-owner --exit-on-error' < backups/lens.dump
+	@# A video that was being processed during the export starts again on the server.
+	$(PROD) exec -T db sh -c 'psql -U "$$POSTGRES_USER" -d lens -c "UPDATE jobs SET status = '"'"'queued'"'"', locked_at = NULL, locked_by = NULL WHERE status = '"'"'running'"'"'"'
+	$(PROD) run --rm --no-deps -T --user root api tar -C /data/media -xf - < backups/media.tar
+	$(PROD) start api worker
 
 cert: ## Server: first-time TLS certificate (port 80 must be free; EMAIL=you@example.com)
 	@[ -n "$(EMAIL)" ] || (echo "Usage: make cert EMAIL=you@example.com" && exit 1)

@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import { initAuth } from './auth'
 import { vuetify } from './vuetify'
+import { APP_NAME } from './config'
 import VideoList from './views/VideoList.vue'
 import VideoDetail from './views/VideoDetail.vue'
 import SearchView from './views/SearchView.vue'
@@ -23,6 +24,8 @@ const router = createRouter({
   ],
   scrollBehavior: () => ({ top: 0 }),
 })
+
+document.title = APP_NAME
 
 initAuth()
   .then(() => createApp(App).use(router).use(vuetify).mount('#app'))

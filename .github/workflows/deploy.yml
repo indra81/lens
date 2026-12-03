@@ -84,7 +84,9 @@ jobs:
           context: .
           file: frontend/Dockerfile
           push: true
-          build-args: VITE_KEYCLOAK_URL=https://${{ vars.AUTH_DOMAIN }}
+          build-args: |
+            VITE_KEYCLOAK_URL=https://${{ vars.AUTH_DOMAIN }}
+            VITE_APP_NAME=${{ vars.APP_NAME || 'Lens' }}
           tags: ${{ env.IMAGE_PREFIX }}-web:${{ env.IMAGE_TAG }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
@@ -130,14 +132,15 @@ jobs:
         # Built in the runner's temp folder (readable only by the job), copied over SSH, removed.
         env:
           # Variables: not secret
+          APP_NAME: ${{ vars.APP_NAME }}
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
           AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
           POSTGRES_USER: ${{ vars.POSTGRES_USER }}
           KEYCLOAK_ADMIN_USER: ${{ vars.KEYCLOAK_ADMIN_USER }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           DRIVE_ROOT_FOLDER_ID: ${{ vars.DRIVE_ROOT_FOLDER_ID }}
-          DRIVE_ROOT_FOLDER_RESOURCE_KEY: ${{ vars.DRIVE_ROOT_FOLDER_RESOURCE_KEY }}
           DRIVE_SYNC_MINUTES: ${{ vars.DRIVE_SYNC_MINUTES }}
+          BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
           # Secrets
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
@@ -152,8 +155,9 @@ jobs:
           required="APP_DOMAIN AUTH_DOMAIN POSTGRES_USER POSTGRES_PASSWORD KEYCLOAK_DB_PASSWORD
                     KEYCLOAK_ADMIN_USER KEYCLOAK_ADMIN_PASSWORD LENS_INGEST_CLIENT_SECRET
                     URL_SIGNING_SECRET GEMINI_API_KEY"
-          optional="GEMINI_MODEL DRIVE_ROOT_FOLDER_ID DRIVE_ROOT_FOLDER_RESOURCE_KEY
-                    DRIVE_SYNC_MINUTES GOOGLE_DRIVE_API_KEY ACOUSTID_API_KEY"
+          optional="APP_NAME GEMINI_MODEL DRIVE_ROOT_FOLDER_ID
+                    DRIVE_SYNC_MINUTES GOOGLE_DRIVE_API_KEY ACOUSTID_API_KEY
+                    BACKUP_S3_BUCKET"
           missing=""
           for name in $required; do [ -n "${!name}" ] || missing="$missing $name"; done
           if [ -n "$missing" ]; then
@@ -190,6 +194,7 @@ jobs:
         run: |
           rsync -az --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
+            scripts/backup.sh scripts/restore.sh \
             server:/opt/lens/
 
       - name: Pull images and restart

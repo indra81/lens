@@ -59,6 +59,7 @@ services:
       JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx448m"
       # Substituted into keycloak/realm-lens.json at import time
       APP_URL: https://${APP_DOMAIN}
+      APP_NAME: ${APP_NAME:-Lens}
       LENS_INGEST_CLIENT_SECRET: ${LENS_INGEST_CLIENT_SECRET}
     volumes:
       - ./keycloak/realm-lens.json:/opt/keycloak/data/import/realm-lens.json:ro
@@ -115,6 +116,7 @@ services:
       dockerfile: frontend/Dockerfile
       args:
         VITE_KEYCLOAK_URL: https://${AUTH_DOMAIN}
+        VITE_APP_NAME: ${APP_NAME:-Lens}
     restart: unless-stopped
     environment:
       APP_DOMAIN: ${APP_DOMAIN}

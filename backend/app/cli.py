@@ -147,7 +147,6 @@ def main() -> None:
                 args.folder_id,
                 dry_run=args.dry_run,
                 log=print,
-                root_resource_key=settings.drive_root_folder_resource_key or None,
                 allow_mass_removal=args.allow_mass_removal,
             )
         except DriveError as exc:

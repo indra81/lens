@@ -169,8 +169,7 @@ def check_folder(folder_id: str, resource_key: str | None = None) -> dict:
             else:
                 advice = (
                     "Share the folder itself as 'Anyone with the link' (Viewer), or set up a service"
-                    " account (GOOGLE_SERVICE_ACCOUNT_FILE). If its share link contains"
-                    " '?resourcekey=...', put that value in DRIVE_ROOT_FOLDER_RESOURCE_KEY."
+                    " account (GOOGLE_SERVICE_ACCOUNT_FILE)."
                 )
             raise DriveError(f"Drive can't see folder {folder_id}. {advice}") from exc
         raise

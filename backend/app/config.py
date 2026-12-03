@@ -20,13 +20,13 @@ class Settings(BaseSettings):
     google_drive_api_key: str = ""
     # The Drive folder holding all videos; each sub folder is a series.
     drive_root_folder_id: str = ""
-    drive_root_folder_resource_key: str = ""  # only for folders shared with a ?resourcekey= link
     # How often the worker re-reads the Drive folders (new videos, videos moved into a series).
     # 0 turns it off.
     drive_sync_minutes: int = 30
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    app_name: str = "Lens"
     # Optional, free at https://acoustid.org/new-application: names the music in videos.
     acoustid_api_key: str = ""
 

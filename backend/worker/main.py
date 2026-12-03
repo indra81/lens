@@ -40,7 +40,7 @@ def _maybe_sync_drive() -> None:
     try:
         log.info(
             "drive sync: %s",
-            sync_drive(settings.drive_root_folder_id, root_resource_key=settings.drive_root_folder_resource_key or None),
+            sync_drive(settings.drive_root_folder_id),
         )
     except Exception as exc:  # noqa: BLE001 — a failed sync must not stop video processing
         log.error("drive sync failed: %s", exc)

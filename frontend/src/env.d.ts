@@ -6,4 +6,5 @@ declare module '*.vue' {
 }
 interface ImportMetaEnv {
   readonly VITE_KEYCLOAK_URL?: string
+  readonly VITE_APP_NAME?: string
 }

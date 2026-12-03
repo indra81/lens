@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import { currentUser, keycloak } from './auth'
 import { toggleTheme } from './vuetify'
+import { APP_NAME } from './config'
 
 const router = useRouter()
 const route = useRoute()
@@ -56,7 +57,7 @@ const initials = user.name
       <v-app-bar-nav-icon v-if="smAndDown" @click="drawer = !drawer" />
       <RouterLink to="/" class="brand ml-4 mr-8">
         <v-icon icon="mdi-aperture" color="primary" size="34" class="mr-2" />
-        <span class="brand-name">Lens</span>
+        <span class="brand-name">{{ APP_NAME }}</span>
       </RouterLink>
 
       <v-tabs v-if="!smAndDown" :model-value="activeTab" bg-color="transparent" color="primary" height="80">
@@ -129,7 +130,7 @@ const initials = user.name
 
     <v-footer id="app-footer" color="black" class="flex-grow-0">
       <v-container class="page d-flex flex-wrap align-center ga-2 py-4">
-        <span class="brand-name text-body-2">Lens</span>
+        <span class="brand-name text-body-2">{{ APP_NAME }}</span>
         <span class="text-body-2 text-medium-emphasis">Video study library</span>
         <v-spacer />
         <span class="text-body-2 text-medium-emphasis">&copy; {{ year }}</span>
