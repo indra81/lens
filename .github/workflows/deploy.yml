@@ -199,7 +199,7 @@ jobs:
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
         run: |
           for _ in $(seq 1 30); do
-            if curl -fsS "https://$APP_DOMAIN/api/health" >/dev/null; then
+            if curl -fsS --max-time 10 "https://$APP_DOMAIN/api/health" >/dev/null; then
               echo "Healthy: https://$APP_DOMAIN ($IMAGE_TAG)"; exit 0
             fi
             sleep 10
