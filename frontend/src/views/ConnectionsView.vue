@@ -34,6 +34,13 @@ const loading = ref(true)
 const error = ref('')
 const hideSingles = ref(false)          // leave out tags that are on only one video
 const activeKinds = ref<string[]>(Object.keys(KINDS))
+const TAG_LIMITS = [50, 100, 150, 200, 300]
+const tagLimit = ref(Number(route.query.limit) || 150)  // the most used tags
+const expanded = ref(false)              // the graph fills the window
+// With many tags nearly everything links to everything; each tag keeps only its strongest
+// links (plus any link between tags that share several videos), so the structure shows.
+const LINKS_PER_TAG = 4
+const STRONG_LINK = 4
 
 // Graph state: plain objects (not reactive) moved by the simulation; `tick` triggers a redraw.
 const nodes = shallowRef<GNode[]>([])
@@ -42,29 +49,62 @@ const tick = ref(0)
 let sim: Simulation<GNode, GLink> | null = null
 
 const selectedId = ref<number | null>(null)
+const showAllNeighbours = ref(false)
 const hoverId = ref<number | null>(null)
 const selected = computed(() => nodes.value.find((n) => n.id === selectedId.value) ?? null)
 
-// Neighbours of the selected tag, strongest first.
+// Every link between the shown tags, also those not drawn (the graph draws only the strongest).
+const allLinks = shallowRef<{ source: number; target: number; shared: number }[]>([])
+
+// Neighbours of the selected tag, strongest first: all of them, not only the drawn links.
 const neighbours = computed(() => {
   const id = selectedId.value
   if (id == null) return []
-  return links.value
-    .filter((l) => (l.source as GNode).id === id || (l.target as GNode).id === id)
-    .map((l) => ({ node: ((l.source as GNode).id === id ? l.target : l.source) as GNode, shared: l.shared }))
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  return allLinks.value
+    .filter((l) => l.source === id || l.target === id)
+    .map((l) => ({ node: byId.get(l.source === id ? l.target : l.source)!, shared: l.shared }))
+    .filter((nb) => nb.node)
     .sort((a, b) => b.shared - a.shared || b.node.video_count - a.node.video_count)
+})
+// The selected tag's links that the graph doesn't draw, drawn while it is selected.
+const extraLinks = computed(() => {
+  const s = selected.value
+  if (!s) return []
+  const drawn = new Set(
+    links.value.flatMap((l) => {
+      const a = (l.source as GNode).id, b = (l.target as GNode).id
+      return a === s.id ? [b] : b === s.id ? [a] : []
+    }),
+  )
+  return neighbours.value.filter((nb) => !drawn.has(nb.node.id)).map((nb) => ({ a: s, b: nb.node, shared: nb.shared }))
 })
 const neighbourIds = computed(() => new Set(neighbours.value.map((n) => n.node.id)))
 
-// Labels: the biggest tags always, plus whatever is selected, hovered or linked to the selection.
-const labelMin = computed(() => {
-  const counts = nodes.value.map((n) => n.video_count).sort((a, b) => b - a)
-  return counts[Math.min(25, counts.length - 1)] ?? 1
+// Labels: as many as fit without overlapping, biggest tags first, so zooming in shows more.
+// The selected tag, its neighbours and the hovered tag always get one.
+const LABEL_PX = 13
+const labelled = computed(() => {
+  void tick.value
+  const k = view.value.k
+  const must = (n: GNode) => n.id === selectedId.value || n.id === hoverId.value || neighbourIds.value.has(n.id)
+  const order = [...nodes.value].sort((a, b) => Number(must(b)) - Number(must(a)) || b.video_count - a.video_count)
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
+  const show = new Set<number>()
+  for (const n of order) {
+    if (selectedId.value != null && !must(n)) continue
+    // The label's box on screen: centred under the circle.
+    const w = n.name.length * LABEL_PX * 0.56 + 6
+    const cx = (n.x ?? 0) * k, top = ((n.y ?? 0) + n.r) * k + 2
+    const b = { x0: cx - w / 2, x1: cx + w / 2, y0: top, y1: top + LABEL_PX + 2 }
+    const overlaps = placed.some((p) => b.x0 < p.x1 && b.x1 > p.x0 && b.y0 < p.y1 && b.y1 > p.y0)
+    if (overlaps && !must(n)) continue
+    placed.push(b)
+    show.add(n.id)
+  }
+  return show
 })
-function showLabel(n: GNode) {
-  return n.id === selectedId.value || n.id === hoverId.value || neighbourIds.value.has(n.id)
-    || (selectedId.value == null && n.video_count >= Math.max(2, labelMin.value))
-}
+const showLabel = (n: GNode) => labelled.value.has(n.id)
 function dimmed(n: GNode) {
   return selectedId.value != null && n.id !== selectedId.value && !neighbourIds.value.has(n.id)
 }
@@ -78,7 +118,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.connections(hideSingles.value ? 2 : 1)
+    data.value = await api.connections(hideSingles.value ? 2 : 1, tagLimit.value)
     build()
   } catch (e) {
     error.value = String(e)
@@ -95,31 +135,72 @@ function build() {
   const old = new Map(nodes.value.map((n) => [n.id, n]))  // keep positions when filtering
   const ns: GNode[] = d.nodes
     .filter((n) => kinds.has(n.kind in KINDS ? n.kind : 'other'))
-    .map((n) => markRaw({ ...n, r: 4 + Math.sqrt(n.video_count) * 3.2, x: old.get(n.id)?.x, y: old.get(n.id)?.y }))
+    .map((n) => markRaw({ ...n, r: 5 + Math.sqrt(n.video_count) * 4, x: old.get(n.id)?.x, y: old.get(n.id)?.y }))
   const ids = new Set(ns.map((n) => n.id))
-  const ls: GLink[] = d.links
-    .filter((l) => ids.has(l.source) && ids.has(l.target))
-    .map((l) => markRaw({ source: l.source, target: l.target, shared: l.shared }) as GLink)
+  const all = d.links.filter((l) => ids.has(l.source) && ids.has(l.target))
+  allLinks.value = all
+  // Keep each tag's strongest links (relative to how common the other tag is, so "Italy" doesn't
+  // win every time), plus every link between tags that share several videos.
+  const count = new Map(ns.map((n) => [n.id, n.video_count]))
+  const score = (l: { source: number; target: number; shared: number }) =>
+    l.shared / Math.sqrt(count.get(l.source)! * count.get(l.target)!)
+  const keep = new Set<(typeof all)[number]>()
+  const byTag = new Map<number, typeof all>()
+  for (const l of all) {
+    if (l.shared >= STRONG_LINK) keep.add(l)
+    for (const id of [l.source, l.target]) byTag.set(id, [...(byTag.get(id) ?? []), l])
+  }
+  for (const list of byTag.values()) {
+    list.sort((a, b) => score(b) - score(a) || b.shared - a.shared)
+    list.slice(0, LINKS_PER_TAG).forEach((l) => keep.add(l))
+  }
+  hiddenLinks.value = all.length - keep.size
+  const ls: GLink[] = [...keep].map((l) => markRaw({ source: l.source, target: l.target, shared: l.shared }) as GLink)
   nodes.value = ns
   links.value = ls
   if (selectedId.value != null && !ids.has(selectedId.value)) selectedId.value = null
 
+  // A new layout starts as a wide ellipse, matching the canvas.
+  const aspect = Math.max(1, size.value.w / size.value.h)
+  ns.forEach((n, i) => {
+    if (n.x != null) return
+    const a = i * 2.39996, d = 12 * Math.sqrt(i + 0.5)   // phyllotaxis, like d3's own start
+    n.x = Math.cos(a) * d * aspect
+    n.y = Math.sin(a) * d
+  })
+  const degree = new Map<number, number>()
+  for (const l of ls) for (const id of [l.source as number, l.target as number]) degree.set(id, (degree.get(id) ?? 0) + 1)
+  const deg = (n: GNode | number | string) => degree.get(typeof n === 'object' ? n.id : Number(n)) ?? 1
   sim = forceSimulation<GNode, GLink>(ns)
-    .force('link', forceLink<GNode, GLink>(ls).id((n) => n.id).distance(70)
-      .strength((l) => Math.min(1, 0.08 + l.shared * 0.12)))
-    .force('charge', forceManyBody<GNode>().strength(-140).distanceMax(500))
-    .force('collide', forceCollide<GNode>((n) => n.r + 3))
+    .force('link', forceLink<GNode, GLink>(ls).id((n) => n.id)
+      .distance((l) => 60 + 90 / Math.sqrt(l.shared) + ((l.source as GNode).r ?? 0) + ((l.target as GNode).r ?? 0))
+      // Weaker pull for hubs (d3's default rule), so busy tags don't drag everything into a ball.
+      .strength((l) => 0.7 / Math.min(deg(l.source as GNode), deg(l.target as GNode))))
+    .force('charge', forceManyBody<GNode>().strength((n) => -180 - n.r * 12).distanceMax(900))
+    .force('collide', forceCollide<GNode>((n) => n.r + 6).strength(0.9))
     .force('center', forceCenter(0, 0))
-    // Pull loose tags gently inwards so unconnected ones don't drift off.
-    .force('x', forceX<GNode>(0).strength(0.05))
-    .force('y', forceY<GNode>(0).strength(0.05))
-    .on('tick', () => tick.value++)
-    .on('end', () => { if (!fitted) fit() })
-  fitted = false
+    // Pull loose tags gently inwards so unconnected ones don't drift off; weaker sideways on a
+    // wide screen, so the graph spreads to the canvas's shape instead of a circle.
+    .force('x', forceX<GNode>(0).strength(0.04 * Math.min(1, size.value.h / size.value.w) ** 2))
+    .force('y', forceY<GNode>(0).strength(0.04))
+    .stop()
+  // Lay out before showing anything: no ball that slowly unfolds, and it can be fitted at once.
+  const settle = old.size ? 120 : 300
+  for (let i = 0; i < settle; i++) sim.tick()
+  sim.on('tick', () => tick.value++)
+  tick.value++
+  if (!old.size || !fitted) nextTick(fit)
 }
 
+const hiddenLinks = ref(0)
+
 watch(hideSingles, load)
+watch(tagLimit, (v) => {
+  router.replace({ query: { ...route.query, limit: String(v) } })
+  load()
+})
 watch(activeKinds, build)
+watch(expanded, () => nextTick(() => setTimeout(fit, 50)))
 
 function toggleKind(k: string) {
   activeKinds.value = activeKinds.value.includes(k)
@@ -141,7 +222,7 @@ const videoTotal = ref(0)
 const videosLoading = ref(false)
 
 watch(selected, async (n) => {
-  router.replace({ query: n ? { tag: n.slug } : {} })
+  router.replace({ query: { ...(n ? { tag: n.slug } : {}), ...(tagLimit.value !== 150 ? { limit: String(tagLimit.value) } : {}) } })
   videos.value = []
   if (!n) return
   videosLoading.value = true
@@ -155,6 +236,8 @@ watch(selected, async (n) => {
     videosLoading.value = false
   }
 })
+
+watch(selectedId, () => (showAllNeighbours.value = false))
 
 function select(n: GNode | null) {
   selectedId.value = n && n.id !== selectedId.value ? n.id : null
@@ -174,7 +257,7 @@ function fit() {
   if (!ns.length) return
   const xs = ns.map((n) => n.x ?? 0), ys = ns.map((n) => n.y ?? 0)
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-  const k = Math.min(2, 0.9 * Math.min(size.value.w / (x1 - x0 + 80), size.value.h / (y1 - y0 + 80)))
+  const k = Math.min(1.6, 0.94 * Math.min(size.value.w / (x1 - x0 + 120), size.value.h / (y1 - y0 + 80)))
   view.value = { k, x: -((x0 + x1) / 2) * k, y: -((y0 + y1) / 2) * k }
   fitted = true
 }
@@ -247,7 +330,7 @@ function focus(id: number | null) {
   const n = nodes.value.find((x) => x.id === id)
   if (!n) return
   selectedId.value = n.id
-  const k = Math.max(view.value.k, 1.2)
+  const k = Math.max(view.value.k, 1.4)
   view.value = { k, x: -(n.x ?? 0) * k, y: -(n.y ?? 0) * k }
 }
 
@@ -264,7 +347,13 @@ onMounted(async () => {
     if (n) selectedId.value = n.id
   }
 })
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && expanded.value) expanded.value = false
+}
+window.addEventListener('keydown', onKey)
+
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
   sim?.stop()
   resize?.disconnect()
 })
@@ -294,10 +383,17 @@ onBeforeUnmount(() => {
       min-width="220"
       @update:model-value="(id: number | null) => (id == null ? select(null) : focus(id))"
     />
+    <v-select
+      v-model="tagLimit"
+      :items="TAG_LIMITS.map((n) => ({ title: `${n} most used tags`, value: n }))"
+      density="compact"
+      hide-details
+      max-width="210"
+    />
     <v-switch v-model="hideSingles" label="Only tags on 2+ videos" color="primary" density="compact" hide-details inset />
     <v-spacer />
-    <span v-if="data" class="text-body-2 text-medium-emphasis">
-      {{ nodes.length }} tags · {{ links.length }} links · {{ data.tagged_videos }} videos
+    <span v-if="data" class="text-body-2 text-medium-emphasis" :title="hiddenLinks ? `${hiddenLinks} weaker links not drawn` : ''">
+      {{ nodes.length }} tags · {{ links.length }} strongest links · {{ data.tagged_videos }} videos
     </span>
   </div>
 
@@ -316,8 +412,8 @@ onBeforeUnmount(() => {
   </div>
 
   <v-row>
-    <v-col cols="12" :lg="selected ? 8 : 12">
-      <v-card variant="flat" border class="graph-card">
+    <v-col cols="12" :lg="selected && !expanded ? 8 : 12">
+      <v-card variant="flat" border :class="['graph-card', { expanded }]">
         <div ref="box" class="graph-box">
           <v-progress-linear v-if="loading" indeterminate color="primary" absolute />
           <p v-if="!loading && data && !nodes.length" class="pa-6 text-medium-emphasis">
@@ -344,6 +440,16 @@ onBeforeUnmount(() => {
                 :x2="(l.target as GNode).x"
                 :y2="(l.target as GNode).y"
                 :class="['link', { active: linkActive(l), faded: selectedId != null && !linkActive(l) }]"
+                :stroke-width="Math.min(8, 0.6 + l.shared * 0.9) / Math.sqrt(view.k)"
+              />
+              <line
+                v-for="(l, i) in extraLinks"
+                :key="`x${i}`"
+                :x1="l.a.x"
+                :y1="l.a.y"
+                :x2="l.b.x"
+                :y2="l.b.y"
+                class="link active extra"
                 :stroke-width="Math.min(8, 0.6 + l.shared * 0.9) / Math.sqrt(view.k)"
               />
               <g
@@ -373,13 +479,20 @@ onBeforeUnmount(() => {
             <v-btn icon="mdi-plus" size="small" variant="tonal" title="Zoom in" @click="zoomBy(1.3)" />
             <v-btn icon="mdi-minus" size="small" variant="tonal" title="Zoom out" @click="zoomBy(1 / 1.3)" />
             <v-btn icon="mdi-fit-to-screen-outline" size="small" variant="tonal" title="Fit" @click="fit" />
+            <v-btn
+              :icon="expanded ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'"
+              size="small"
+              variant="tonal"
+              :title="expanded ? 'Exit full screen (Esc)' : 'Full screen'"
+              @click="expanded = !expanded"
+            />
           </div>
         </div>
       </v-card>
     </v-col>
 
     <v-col v-if="selected" cols="12" lg="4">
-      <v-card variant="flat" border class="side">
+      <v-card variant="flat" border :class="['side', { floating: expanded }]">
         <v-card-text>
           <div class="d-flex align-center ga-2 mb-1">
             <span class="kind-dot" :style="{ background: color(selected.kind), borderColor: color(selected.kind) }" />
@@ -397,7 +510,7 @@ onBeforeUnmount(() => {
             <div class="text-subtitle-2 mb-2">Connected to</div>
             <div class="d-flex flex-wrap ga-1 mb-4">
               <v-chip
-                v-for="nb in neighbours.slice(0, 20)"
+                v-for="nb in neighbours.slice(0, showAllNeighbours ? undefined : 20)"
                 :key="nb.node.id"
                 size="small"
                 variant="tonal"
@@ -407,6 +520,15 @@ onBeforeUnmount(() => {
                 {{ nb.node.name }}
                 <span v-if="nb.shared > 1" class="text-medium-emphasis ml-1">×{{ nb.shared }}</span>
               </v-chip>
+              <v-btn
+                v-if="neighbours.length > 20"
+                size="x-small"
+                variant="text"
+                class="text-none"
+                @click="showAllNeighbours = !showAllNeighbours"
+              >
+                {{ showAllNeighbours ? 'Show fewer' : `All ${neighbours.length}` }}
+              </v-btn>
             </div>
           </template>
 
@@ -435,12 +557,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.graph-box { position: relative; height: max(480px, 70vh); overflow: hidden; touch-action: none; }
+.graph-box { position: relative; height: max(560px, calc(100vh - 260px)); overflow: hidden; touch-action: none; }
+.graph-card { background: rgb(var(--v-theme-surface)); }
+.graph-card.expanded { position: fixed; inset: 0; z-index: 2000; border-radius: 0; }
+.graph-card.expanded .graph-box { height: 100vh; }
+.side.floating { position: fixed; top: 16px; right: 16px; width: min(380px, calc(100vw - 32px)); z-index: 2001;
+  max-height: calc(100vh - 32px); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25); }
 .graph { display: block; cursor: grab; user-select: none; }
 .graph:active { cursor: grabbing; }
 .link { stroke: rgba(var(--v-theme-on-surface), 0.22); transition: stroke-opacity 0.2s; }
 .link.active { stroke: rgb(var(--v-theme-primary)); stroke-opacity: 0.9; }
 .link.faded { stroke-opacity: 0.12; }
+.link.extra { stroke-dasharray: 4 3; stroke-opacity: 0.7; }
 .node { cursor: pointer; transition: opacity 0.2s; }
 .node circle { stroke: rgb(var(--v-theme-surface)); stroke-width: 1.5px; }
 .node.selected circle { stroke: rgb(var(--v-theme-on-surface)); stroke-width: 3px; }
@@ -451,7 +579,7 @@ onBeforeUnmount(() => {
   fill: rgb(var(--v-theme-on-surface)); pointer-events: none;
   paint-order: stroke; stroke: rgb(var(--v-theme-surface)); stroke-width: 3px; stroke-linejoin: round;
 }
-.zoom-buttons { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+.zoom-buttons { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
 .kind-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid; flex-shrink: 0; }
 .side { position: sticky; top: 96px; max-height: calc(100vh - 120px); overflow-y: auto; }
 </style>
