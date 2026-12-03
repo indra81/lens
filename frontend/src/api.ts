@@ -97,6 +97,16 @@ export interface VideoHit {
   snippet: string | null
 }
 export interface SearchResults { videos: VideoHit[]; moments: SearchHit[] }
+/** A moment found by meaning; kind is the chunk type: transcript, frame, summary or note. */
+export interface SemanticHit {
+  video_id: string
+  title: string
+  thumbnail_url: string | null
+  kind: string
+  t_s: number | null
+  snippet: string
+  similarity: number
+}
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -128,6 +138,7 @@ export const api = {
   video: (id: string) => request<VideoDetail>('GET', `/api/videos/${id}`),
   streamUrl: (id: string) => request<{ url: string }>('GET', `/api/videos/${id}/stream-url`),
   search: (q: string) => request<SearchResults>('GET', `/api/search?q=${encodeURIComponent(q)}`),
+  semanticSearch: (q: string) => request<SemanticHit[]>('GET', `/api/search/semantic?q=${encodeURIComponent(q)}`),
   tags: (q?: string) => request<(Tag & { video_count: number })[]>('GET', `/api/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   addTag: (videoId: string, name: string, t_s?: number) => request<Tag>('POST', `/api/videos/${videoId}/tags`, { name, t_s }),
   removeTag: (videoId: string, tagId: number) => request<void>('DELETE', `/api/videos/${videoId}/tags/${tagId}`),

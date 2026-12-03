@@ -80,13 +80,15 @@ services:
       KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/lens/protocol/openid-connect/certs
       PUBLIC_BASE_URL: https://${APP_DOMAIN}
       MEDIA_DIR: /data/media
+      WORK_DIR: /data/work             # the embedding model cache, shared with the worker
     volumes:
       - media:/data/media
+      - work:/data/work
       - ./secrets:/secrets:ro          # drive-service-account.json
     depends_on:
       db:
         condition: service_healthy
-    mem_limit: 384m
+    mem_limit: 640m                    # ~250 MB of it for the embedding model (semantic search)
 
   worker:
     image: ${IMAGE_PREFIX:-ghcr.io/indra81/lens}-backend:${IMAGE_TAG:-local}

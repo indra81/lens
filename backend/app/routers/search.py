@@ -1,18 +1,28 @@
 """Search: whole videos (title, AI summary) and the exact moments where something is said,
 shown or noted.
 
-Full-text only for now. Semantic search (pgvector) and Ask AI build on the `chunks` table.
+/api/search is full-text (exact words, any form). /api/search/semantic finds moments by
+meaning instead, with the embeddings in the `chunks` table: "ancient flying machines" also finds
+a stretch about Vimanas that never uses those words.
 """
 
-from fastapi import APIRouter, Depends, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app import embeddings
 from app.auth import User, require
 from app.db import get_db
 from app.signing import sign_path
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["search"])
+
+# Cosine similarity below this is noise for bge-small (unrelated text scores around 0.4-0.5).
+MIN_SIMILARITY = 0.6
+PER_VIDEO = 2  # at most this many moments from one video, so one long video can't fill the list
 
 # Plain-text markers, not <mark>: snippets include member-written notes, so the frontend
 # HTML-escapes the snippet first and only then turns these markers into <mark> tags.
@@ -94,3 +104,56 @@ def _moments(db: Connection, q: str, limit: int) -> list[dict]:
     """
     rows = db.execute(text(sql), {"q": q, "limit": limit}).mappings()
     return [dict(r) for r in rows]
+
+
+@router.get("/search/semantic")
+def semantic_search(
+    q: str = Query(min_length=2, max_length=200),
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Connection = Depends(get_db),
+    _: User = Depends(require("member")),
+):
+    """Moments whose meaning is closest to the query, best first."""
+    try:
+        vec = embeddings.embed_query(q.strip())
+    except Exception:  # noqa: BLE001 — the model may fail to load (download, memory)
+        log.exception("embedding the query failed")
+        raise HTTPException(503, "Semantic search is not available right now")
+    # The HNSW index returns at most ef_search rows; ask for enough to fill the list after
+    # leaving out hidden videos and capping moments per video.
+    db.execute(text("SET LOCAL hnsw.ef_search = 200"))
+    rows = db.execute(
+        text(
+            f"""
+            WITH nearest AS (
+                SELECT c.video_id, c.source_type, c.start_s, c.text,
+                       1 - (c.embedding <=> CAST(:vec AS vector)) AS similarity
+                FROM chunks c
+                ORDER BY c.embedding <=> CAST(:vec AS vector)
+                LIMIT 200
+            )
+            SELECT n.video_id, v.title, v.thumbnail_path, n.source_type AS kind, n.start_s AS t_s,
+                   n.text, n.similarity
+            FROM nearest n JOIN videos v ON v.id = n.video_id
+            WHERE {VISIBLE} AND n.similarity >= :min
+            ORDER BY n.similarity DESC
+            """
+        ),
+        {"vec": vec, "min": MIN_SIMILARITY},
+    ).mappings()
+    per_video: dict = {}
+    hits = []
+    for r in rows:
+        if per_video.get(r["video_id"], 0) >= PER_VIDEO:
+            continue
+        per_video[r["video_id"]] = per_video.get(r["video_id"], 0) + 1
+        hit = dict(r)
+        path = hit.pop("thumbnail_path")
+        hit["thumbnail_url"] = sign_path(f"/api/media/{path}") if path else None
+        body = hit.pop("text")
+        hit["snippet"] = body if len(body) <= 280 else body[:280].rsplit(" ", 1)[0] + " …"
+        hit["similarity"] = round(float(hit["similarity"]), 3)
+        hits.append(hit)
+        if len(hits) >= limit:
+            break
+    return hits

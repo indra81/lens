@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, type SearchHit, type VideoHit } from '../api'
+import { api, formatTime, type SearchHit, type SemanticHit, type VideoHit } from '../api'
 import ThumbCard from '../components/ThumbCard.vue'
 
 const route = useRoute()
@@ -11,6 +11,10 @@ const moments = ref<SearchHit[]>([])
 const loading = ref(true)
 const error = ref('')
 const showAllVideos = ref(false)
+// Found by meaning: loaded separately, so the word matches show without waiting for it.
+const related = ref<SemanticHit[]>([])
+const relatedLoading = ref(true)
+const relatedFailed = ref(false)
 
 const VIDEOS_SHOWN = 8
 const shownVideos = computed(() => (showAllVideos.value ? videos.value : videos.value.slice(0, VIDEOS_SHOWN)))
@@ -20,6 +24,32 @@ const KIND: Record<string, { label: string; icon: string; color: string }> = {
   screen_text: { label: 'On screen', icon: 'mdi-text-box-outline', color: 'info' },
   visual: { label: 'Shown', icon: 'mdi-image-outline', color: 'teal' },
   note: { label: 'Note', icon: 'mdi-note-text-outline', color: 'secondary' },
+}
+const RELATED_KIND: Record<string, { label: string; icon: string; color: string }> = {
+  transcript: KIND.speech,
+  frame: KIND.visual,
+  summary: { label: 'Summary', icon: 'mdi-text-short', color: 'deep-purple' },
+  note: KIND.note,
+}
+
+/** How close a hit is, in words: raw similarities (0.6–0.8 for useful hits with this model)
+ *  mean little to people, and a percentage would suggest more precision than there is. */
+const match = (s: number) => (s >= 0.7 ? 'Strong match' : s >= 0.65 ? 'Good match' : 'Related')
+
+async function loadRelated(query: string) {
+  relatedLoading.value = true
+  relatedFailed.value = false
+  try {
+    const hits = await api.semanticSearch(query)
+    if (query === q.value) related.value = hits
+  } catch {
+    if (query === q.value) {
+      related.value = []
+      relatedFailed.value = true
+    }
+  } finally {
+    if (query === q.value) relatedLoading.value = false
+  }
 }
 
 /** Escapes everything, then turns the server's ⟦ ⟧ match markers into <mark>.
@@ -40,6 +70,7 @@ watch(
     loading.value = true
     error.value = ''
     showAllVideos.value = false
+    loadRelated(query)
     try {
       const result = await api.search(query)
       videos.value = result.videos
@@ -58,7 +89,9 @@ watch(
   <h1 class="page-title mb-6">Results for “{{ q }}”</h1>
   <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
   <v-skeleton-loader v-else-if="loading" type="list-item-three-line@4" />
-  <v-alert v-else-if="!videos.length && !moments.length" type="info" variant="tonal">Nothing found.</v-alert>
+  <v-alert v-else-if="!videos.length && !moments.length && !relatedLoading && !related.length" type="info" variant="tonal">
+    Nothing found.
+  </v-alert>
 
   <template v-else>
     <section v-if="videos.length" class="mb-6">
@@ -101,5 +134,45 @@ watch(
         </v-card-text>
       </v-card>
     </section>
+
+    <section class="mt-6">
+      <h2 class="section-title mt-0">
+        Related by meaning <span v-if="related.length" class="text-medium-emphasis ml-2">{{ related.length }}</span>
+      </h2>
+      <p class="text-body-2 text-medium-emphasis mt-n2 mb-4">
+        Moments about the same thing, even when they use other words.
+      </p>
+      <v-skeleton-loader v-if="relatedLoading" type="list-item-avatar-two-line@3" />
+      <v-alert v-else-if="relatedFailed" type="warning" variant="tonal" density="compact">
+        Search by meaning is not available right now.
+      </v-alert>
+      <p v-else-if="!related.length" class="text-body-2 text-medium-emphasis">No closely related moments.</p>
+      <v-card v-for="(h, i) in related" v-else :key="`r${i}`" variant="flat" border class="mb-3"
+        :to="{ path: `/videos/${h.video_id}`, query: h.t_s != null ? { t: Math.floor(h.t_s) } : {} }">
+        <div class="d-flex ga-3 pa-3">
+          <div class="related-thumb bg-surface-variant flex-shrink-0">
+            <v-img v-if="h.thumbnail_url" :src="h.thumbnail_url" aspect-ratio="16/9" cover />
+          </div>
+          <div style="min-width: 0">
+            <div class="d-flex align-center flex-wrap ga-2 mb-1">
+              <v-chip :color="RELATED_KIND[h.kind]?.color" :prepend-icon="RELATED_KIND[h.kind]?.icon" variant="tonal" size="x-small">
+                {{ RELATED_KIND[h.kind]?.label ?? h.kind }}
+              </v-chip>
+              <span class="text-subtitle-2">{{ h.title || 'Untitled' }}</span>
+              <v-chip v-if="h.t_s != null" size="x-small" variant="outlined" prepend-icon="mdi-play">{{ formatTime(h.t_s) }}</v-chip>
+              <span class="text-caption text-medium-emphasis" :title="`Similarity ${h.similarity}`">{{ match(h.similarity) }}</span>
+            </div>
+            <!-- Plain text interpolation: Vue escapes it (snippets can come from notes). -->
+            <p class="text-body-2 mb-0 clamp-2">{{ h.snippet }}</p>
+          </div>
+        </div>
+      </v-card>
+    </section>
   </template>
+
 </template>
+
+<style scoped>
+.related-thumb { width: 120px; aspect-ratio: 16 / 9; }
+@media (max-width: 600px) { .related-thumb { width: 88px; } }
+</style>

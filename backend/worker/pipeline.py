@@ -22,6 +22,7 @@ import httpx
 from PIL import Image, ImageStat
 from sqlalchemy import text
 
+from app import embeddings
 from app import drive
 from app.config import settings
 from app.db import engine
@@ -754,20 +755,6 @@ def summarize_and_tag(ctx: Context) -> None:
     log.info("summary: %d chars, %d tags", len(summary or ""), len(seen))
 
 
-_embedder = None
-
-
-def _embed_model():
-    global _embedder
-    if _embedder is None:
-        from fastembed import TextEmbedding
-
-        # Downloaded once (~130 MB) into the work volume.
-        _embedder = TextEmbedding("BAAI/bge-small-en-v1.5", cache_dir=str(Path(settings.work_dir) / ".models"),
-                                  threads=2)
-    return _embedder
-
-
 def embed(ctx: Context) -> None:
     """Embeddings (bge-small, runs locally, free) for semantic search and related moments."""
     with engine.connect() as db:
@@ -781,7 +768,7 @@ def embed(ctx: Context) -> None:
         summary = db.execute(text("SELECT summary FROM videos WHERE id = :id"), {"id": ctx.id}).scalar()
     chunks = build_chunks([tuple(r) for r in speech], [tuple(r) for r in frames], summary)
     # Small batches keep memory low (the default of 256 long texts needs well over 1 GB).
-    vectors = list(_embed_model().embed([c["text"] for c in chunks], batch_size=16)) if chunks else []
+    vectors = list(embeddings.model().embed([c["text"] for c in chunks], batch_size=16)) if chunks else []
     with engine.begin() as db:
         db.execute(text("DELETE FROM chunks WHERE video_id = :id AND source_type <> 'note'"), {"id": ctx.id})
         if chunks:
@@ -791,7 +778,7 @@ def embed(ctx: Context) -> None:
                     " VALUES (:id, :type, :start, :end, :text, CAST(:vec AS vector))"
                 ),
                 [
-                    {"id": ctx.id, **c, "vec": "[" + ",".join(f"{x:.6f}" for x in v) + "]"}
+                    {"id": ctx.id, **c, "vec": embeddings.to_vector(v)}
                     for c, v in zip(chunks, vectors)
                 ],
             )
