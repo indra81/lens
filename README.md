@@ -67,31 +67,20 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 Elastic IP. Open ports 80 and 443 in the instance's security group.
 
 **3. Folder and the `deploy` user.** Lens runs as its own Linux user, `deploy`, separate from
-`ubuntu` (your login, desktop and other jobs). GitHub Actions logs in as `deploy` with a key of
-its own and fills `/opt/lens`: the compose file, Keycloak realm and database init, plus `.env`
+`ubuntu` (your login, desktop and other jobs). The GitHub Actions runner on the server runs as
+`deploy` and fills `/opt/lens`: the compose file, Keycloak realm and database init, plus `.env`
 and the Drive key written from the GitHub secrets (see **CI/CD**). Nothing secret is made by
 hand on the server.
-
-On the Mac, a key just for the deploy; copy the line it prints:
-
-```bash
-ssh-keygen -t ed25519 -N "" -C "lens-deploy" -f ~/.ssh/lens_deploy && cat ~/.ssh/lens_deploy.pub
-```
-
-On the server, with that line between the quotes:
 
 ```bash
 sudo adduser --disabled-password --gecos "" deploy && sudo usermod -aG docker deploy
 sudo mkdir -p /opt/lens && sudo chown deploy:deploy /opt/lens
-sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-echo 'restrict ssh-ed25519 AAAA... lens-deploy' | sudo tee /home/deploy/.ssh/authorized_keys >/dev/null
-sudo chown deploy:deploy /home/deploy/.ssh/authorized_keys && sudo chmod 600 /home/deploy/.ssh/authorized_keys
 ```
 
-`deploy` has no password, so it can only log in with that key. `restrict` allows running
-commands and copying files, but no interactive shell or tunnels. Membership of the `docker`
-group amounts to root on this server, so protect the key (it lives in the GitHub secrets).
-Test from the Mac: `ssh -i ~/.ssh/lens_deploy deploy@<server> 'docker ps'`.
+`deploy` has no password and no SSH key: you reach it with `sudo -iu deploy` from `ubuntu`.
+Membership of the `docker` group amounts to root on this server.
+
+**4. The GitHub Actions runner** (once), so deploys run on the server: see *CI/CD → One-time setup*.
 
 **All server commands below run as `deploy` in `/opt/lens`.** From your `ubuntu` login:
 
@@ -282,15 +271,17 @@ continues on the server):
 ```bash
 make worker-stop                     # finishes the current video, then stops processing and Drive syncs
 make export-data                     # backups/lens.dump and backups/media.tar
-rsync -av --progress -e "ssh -i ~/.ssh/lens_deploy" backups/ deploy@<server>:/opt/lens/backups/
+rsync -av --progress backups/ ubuntu@<server>:/tmp/lens-backups/
 ```
 
-**3. On the server**, as `deploy`:
+**3. On the server**, as `deploy` (`sudo -iu deploy`):
 
 ```bash
-cd /opt/lens && make import-data     # stops api/worker, restores, starts them again
+cd /opt/lens && mkdir -p backups && cp /tmp/lens-backups/* backups/
+make import-data                     # stops api/worker, restores, starts them again
 make status                          # same numbers as on the Mac
-rm -r backups
+rm -r backups && exit
+rm -r /tmp/lens-backups              # back as ubuntu
 ```
 
 **4. Turn the server's Drive sync on** and redeploy the same tag (Actions → Deploy → *Run
@@ -318,11 +309,13 @@ GitHub's counterpart of Bitbucket Pipelines: the workflows live in `.github/work
 make release VERSION=v1.0.0      # on main: git tag -a v1.0.0 && git push origin v1.0.0
 ```
 
-The deploy job:
+Tests and image builds run on GitHub's runners. The deploy job runs on the server itself, on a
+self-hosted runner: it connects out to GitHub and waits for jobs, so the server needs no SSH
+access from GitHub (whose runners use thousands of changing addresses). The deploy job:
 1. checks the tag is on `main`;
 2. writes the server's `/opt/lens/.env` and `secrets/drive-service-account.json` from the
    repository secrets and variables (the previous `.env` is kept as `.env.previous`);
-3. copies `docker-compose.yml` and the config files to the server over SSH;
+3. copies `docker-compose.yml` and the config files to `/opt/lens`;
 4. writes the image version to `/opt/lens/deploy.env`, pulls the images and restarts the stack.
    The api applies database migrations when it starts; the worker finishes its current video
    first (up to 10 minutes);
@@ -336,29 +329,34 @@ still in ghcr.io). Redeploying the current tag also puts changed secrets on the 
 On a private repository on GitHub Free there are no environments or required reviewers, so
 everything is a *repository* secret or variable (Settings → Secrets and variables → Actions).
 
-**1. The `deploy` user and its key**: see step 3 of *Deploying to the EC2 server*.
+**1. The `deploy` user**: see step 3 of *Deploying to the EC2 server*.
 
-GitHub's runners connect from changing addresses, so the security group must allow SSH (22)
-from anywhere; keep password login off (the Ubuntu default on EC2).
-
-**2. Log in the GitHub CLI** with your personal account: `brew install gh && gh auth login`.
-
-**3. The server secrets:**
-
-On the Mac. Use the same address everywhere (the Elastic IP, or a host name pointing to it):
-SSH checks the server's key against exactly that address.
+**2. The runner on the server.** In GitHub: the repository → Settings → Actions → Runners →
+*New self-hosted runner* → Linux, x64. Keep that page open: it shows the download commands and
+a registration token (valid for an hour). On the server, as `deploy`:
 
 ```bash
-gh secret set DEPLOY_HOST --body "<server>"
-gh secret set DEPLOY_USER --body deploy
-gh secret set DEPLOY_SSH_KEY < ~/.ssh/lens_deploy
-ssh-keyscan -t ed25519 <server> | gh secret set DEPLOY_KNOWN_HOSTS
+sudo -iu deploy
+mkdir -p ~/actions-runner && cd ~/actions-runner
+# the "Download" commands from the GitHub page (curl … and tar xzf …), then:
+./config.sh --url https://github.com/<owner>/lens --token <token from the page> \
+  --name lens-ec2 --labels lens --unattended
+exit
 ```
 
-`DEPLOY_KNOWN_HOSTS` lets the deploy recognise the real server and refuse an impostor. To be
-sure `ssh-keyscan` talked to your server, compare fingerprints: on the Mac
-`ssh-keyscan -t ed25519 <server> | ssh-keygen -lf -`, on the server
-`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Both lines must show the same `SHA256:...`.
+Back as `ubuntu`, run it as a service that starts with the server:
+
+```bash
+cd /home/deploy/actions-runner && sudo ./svc.sh install deploy && sudo ./svc.sh start
+sudo ./svc.sh status
+```
+
+The runner shows as *Idle* under Settings → Actions → Runners. It runs only jobs that ask for
+the `lens` label (the deploy job). It is safe on a private repository with no outside
+contributors: never use a self-hosted runner on a public one, where pull requests from forks
+could run code on it. It updates itself; its logs are in `/home/deploy/actions-runner/_diag`.
+
+**3. Log in the GitHub CLI** with your personal account: `brew install gh && gh auth login`.
 
 **4. The app configuration**, copied from your `.env` and `secrets/drive-service-account.json`
 (use a separate file if production values differ, e.g. `make github-secrets ENV_FILE=.env.production`):

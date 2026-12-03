@@ -3,6 +3,9 @@
 #   git tag -a v1.2.0 -m "..." && git push origin v1.2.0      (or: make release VERSION=v1.2.0)
 #     └─► tests (ci.yml) ─► build images, push to ghcr.io as :v1.2.0 ─► deploy
 #
+# Tests and builds run on GitHub's runners; the deploy runs on the server itself, on a
+# self-hosted runner (README, CI/CD).
+#
 # Pushing the tag is the approval: nothing reaches the server without one. Only tags on a
 # commit that is in main are deployed.
 # "Run workflow" (Actions tab) redeploys an earlier tag's images, e.g. to roll back.
@@ -92,44 +95,27 @@ jobs:
           cache-to: type=gha,mode=max,scope=web
 
   deploy:
-    name: Deploy to EC2
+    name: Deploy on the server
     needs: [check, build]
     # After a successful build, or straight away for a "Run workflow" redeploy.
     if: >-
       ${{ always() && needs.check.result == 'success' &&
           (needs.build.result == 'success' ||
            (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped')) }}
-    runs-on: ubuntu-24.04
+    # The self-hosted runner on the EC2 server, running as the `deploy` user (README, CI/CD).
+    # It connects out to GitHub, so the server needs no SSH access from GitHub's runners.
+    runs-on: [self-hosted, lens]
     permissions:
       contents: read
       packages: read
+    env:
+      APP_DIR: /opt/lens
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ env.IMAGE_TAG }}
 
-      - name: SSH key
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<CONFIG
-          Host server
-            HostName $DEPLOY_HOST
-            User $DEPLOY_USER
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-          CONFIG
-
       - name: Write .env and the Drive key
-        # Built in the runner's temp folder (readable only by the job), copied over SSH, removed.
         env:
           # Variables: not secret
           APP_NAME: ${{ vars.APP_NAME }}
@@ -164,51 +150,49 @@ jobs:
             echo "::error::Missing repository secrets or variables:$missing"; exit 1
           fi
 
+          # Keep the previous file, in case it had something the secrets don't.
+          if [ -f "$APP_DIR/.env" ]; then cp -p "$APP_DIR/.env" "$APP_DIR/.env.previous"; fi
           umask 077
-          envfile="$RUNNER_TEMP/lens.env"
           {
             echo "# Written by the GitHub Actions deploy ($IMAGE_TAG). Edit the repository"
             echo "# secrets and variables instead; manual changes are lost on the next deploy."
             for name in $required $optional; do
               if [ -n "${!name}" ]; then printf '%s=%s\n' "$name" "${!name}"; fi
             done
-          } > "$envfile"
-
-          # Keep the previous file, in case it had something the secrets don't.
-          ssh server 'cd /opt/lens && if [ -f .env ]; then cp -p .env .env.previous; fi'
-          rsync -a --chmod=F600 "$envfile" server:/opt/lens/.env
-          rm -f "$envfile"
+          } > "$APP_DIR/.env.new"
+          mv "$APP_DIR/.env.new" "$APP_DIR/.env"
 
           if [ -n "$DRIVE_SERVICE_ACCOUNT_JSON" ]; then
             # The containers run as uid 10001, so the file must be readable by "others"; the
             # folder can be entered but not listed.
-            printf '%s\n' "$DRIVE_SERVICE_ACCOUNT_JSON" | ssh server \
-              'umask 022 && mkdir -p /opt/lens/secrets && chmod 711 /opt/lens/secrets \
-               && cat > /opt/lens/secrets/drive-service-account.json.new \
-               && chmod 644 /opt/lens/secrets/drive-service-account.json.new \
-               && mv /opt/lens/secrets/drive-service-account.json.new /opt/lens/secrets/drive-service-account.json'
+            umask 022
+            mkdir -p "$APP_DIR/secrets" && chmod 711 "$APP_DIR/secrets"
+            printf '%s\n' "$DRIVE_SERVICE_ACCOUNT_JSON" > "$APP_DIR/secrets/drive-service-account.json.new"
+            chmod 644 "$APP_DIR/secrets/drive-service-account.json.new"
+            mv "$APP_DIR/secrets/drive-service-account.json.new" "$APP_DIR/secrets/drive-service-account.json"
           fi
 
       - name: Copy configuration
         # Only what the containers mount; certificates stay on the server.
         run: |
-          rsync -az --relative \
+          rsync -a --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
             scripts/backup.sh scripts/restore.sh \
-            server:/opt/lens/
+            "$APP_DIR/"
 
       - name: Pull images and restart
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # deploy.env pins the image version, also for manual `make prod-*` commands on the server.
-          ssh server "printf 'IMAGE_PREFIX=%s\nIMAGE_TAG=%s\n' '$IMAGE_PREFIX' '$IMAGE_TAG' > /opt/lens/deploy.env"
-          # The short-lived workflow token goes in over stdin and is removed again afterwards.
-          printf '%s' "$GHCR_TOKEN" | ssh server "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
-          ssh server 'cd /opt/lens \
-            && docker compose --env-file .env --env-file deploy.env pull api worker nginx \
-            && docker compose --env-file .env --env-file deploy.env up -d --remove-orphans; \
-            status=$?; docker logout ghcr.io >/dev/null; exit $status'
+          printf 'IMAGE_PREFIX=%s\nIMAGE_TAG=%s\n' "$IMAGE_PREFIX" "$IMAGE_TAG" > "$APP_DIR/deploy.env"
+          # The short-lived workflow token is kept in the job's temp folder (removed after the
+          # job), not in ~/.docker.
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          cd "$APP_DIR"
+          docker compose --env-file .env --env-file deploy.env pull api worker nginx
+          docker compose --env-file .env --env-file deploy.env up -d --remove-orphans
 
       - name: Check the site answers
         env:

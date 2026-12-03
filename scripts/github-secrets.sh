@@ -56,4 +56,4 @@ done
 if [ -f "$KEY_FILE" ]; then
   gh secret set DRIVE_SERVICE_ACCOUNT_JSON < "$KEY_FILE" && echo "  secret   DRIVE_SERVICE_ACCOUNT_JSON"
 fi
-echo "Done. The DEPLOY_* secrets are set separately (README, CI/CD)."
+echo "Done."
