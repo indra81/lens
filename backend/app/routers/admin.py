@@ -1,12 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.auth import User, require
 from app.db import get_db
-from app.schemas import TagMerge
+from app.schemas import TagMerge, TagPair
 from app.services import enqueue
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -59,7 +59,8 @@ def reprocess(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
 
 @router.post("/tags/{tag_id}/merge")
 def merge_tag(tag_id: int, body: TagMerge, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
-    """Moves every use of `tag_id` onto `into_tag_id`, then deletes `tag_id`."""
+    """Moves every use of `tag_id` onto `into_tag_id`, then deletes `tag_id`. Its name (and names
+    merged into it earlier) become aliases, so videos tagged with them later get `into_tag_id`."""
     if tag_id == body.into_tag_id:
         raise HTTPException(422, "Cannot merge a tag into itself")
     found = db.execute(
@@ -78,5 +79,61 @@ def merge_tag(tag_id: int, body: TagMerge, db: Connection = Depends(get_db), _: 
         ),
         {"into": body.into_tag_id, "from": tag_id},
     )
+    db.execute(text("UPDATE tag_aliases SET tag_id = :into WHERE tag_id = :from"),
+               {"into": body.into_tag_id, "from": tag_id})
+    db.execute(
+        text(
+            "INSERT INTO tag_aliases (slug, tag_id) SELECT slug, :into FROM tags WHERE id = :from"
+            " ON CONFLICT (slug) DO UPDATE SET tag_id = EXCLUDED.tag_id"
+        ),
+        {"into": body.into_tag_id, "from": tag_id},
+    )
     db.execute(text("DELETE FROM tags WHERE id = :id"), {"id": tag_id})
     return {"merged_into": body.into_tag_id}
+
+
+# Same kind or not: "Alien" (topic) and "Aliens" (other) are still the same tag.
+DUPLICATES_SQL = """
+    WITH c AS (
+        SELECT t.id, t.name, t.slug, t.kind, count(DISTINCT vt.video_id) AS video_count,
+               lower(regexp_replace(t.name, '^(the|a|an) ', '', 'i')) AS bare
+        FROM tags t LEFT JOIN video_tags vt ON vt.tag_id = t.id
+        GROUP BY t.id
+    )
+    SELECT json_build_object('id', a.id, 'name', a.name, 'slug', a.slug, 'kind', a.kind,
+                             'video_count', a.video_count) AS a,
+           json_build_object('id', b.id, 'name', b.name, 'slug', b.slug, 'kind', b.kind,
+                             'video_count', b.video_count) AS b,
+           round(similarity(a.bare, b.bare)::numeric, 2) AS similarity
+    FROM c a JOIN c b ON a.id < b.id
+    WHERE ((a.bare % b.bare AND similarity(a.bare, b.bare) >= :min)
+           OR regexp_replace(a.bare, '(e?s)$', '') = regexp_replace(b.bare, '(e?s)$', ''))
+      AND NOT EXISTS (SELECT 1 FROM tag_distinct d WHERE d.tag_a = a.id AND d.tag_b = b.id)
+    ORDER BY (regexp_replace(a.bare, '(e?s)$', '') = regexp_replace(b.bare, '(e?s)$', '')) DESC,
+             similarity(a.bare, b.bare) DESC, a.video_count + b.video_count DESC
+    LIMIT :limit
+"""
+
+
+@router.get("/tags/duplicates")
+def tag_duplicates(
+    min_similarity: float = Query(default=0.55, ge=0.3, le=1),
+    limit: int = Query(default=200, ge=1, le=500),
+    db: Connection = Depends(get_db),
+    _: User = Depends(require("admin")),
+):
+    """Pairs of tags that look like the same thing: similar spelling, singular/plural, or only a
+    leading "The" apart. Pairs marked as different are left out."""
+    rows = db.execute(text(DUPLICATES_SQL), {"min": min_similarity, "limit": limit}).mappings()
+    return [dict(r) for r in rows]
+
+
+@router.post("/tags/distinct", status_code=204)
+def mark_distinct(body: TagPair, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+    """Two look-alike tags are different (e.g. "World War I" and "World War II")."""
+    a, b = sorted((body.tag_a, body.tag_b))
+    if a == b:
+        raise HTTPException(422, "Pick two different tags")
+    db.execute(
+        text("INSERT INTO tag_distinct (tag_a, tag_b) VALUES (:a, :b) ON CONFLICT DO NOTHING"), {"a": a, "b": b}
+    )

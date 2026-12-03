@@ -163,10 +163,20 @@ def upsert_video(
 
 
 def get_or_create_tag(db: Connection, name: str, kind: str = "topic") -> dict:
+    """The tag with this name (any capitalisation), the tag it was merged into, or a new one."""
     name = clean_tag_name(name)
     slug = slugify(name)
     if not slug:
         raise ValueError("Tag name must contain letters or digits")
+    merged = db.execute(
+        text(
+            "SELECT t.id, t.slug, t.name, t.kind FROM tag_aliases a JOIN tags t ON t.id = a.tag_id"
+            " WHERE a.slug = :slug"
+        ),
+        {"slug": slug},
+    ).mappings().first()
+    if merged:
+        return dict(merged)
     return dict(
         db.execute(
             text(

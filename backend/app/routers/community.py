@@ -73,7 +73,7 @@ def delete_note(note_id: int, db: Connection = Depends(get_db), user: User = Dep
 @router.get("/tags")
 def list_tags(
     q: str | None = Query(default=None, max_length=80),
-    limit: int = Query(default=50, ge=1, le=500),
+    limit: int = Query(default=50, ge=1, le=5000),
     db: Connection = Depends(get_db),
     _: User = Depends(require("member")),
 ):

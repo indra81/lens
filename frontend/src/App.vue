@@ -20,6 +20,7 @@ const mobileSearch = ref(false)  // small screens: search opens in a row under t
 const nav = [
   { title: 'Videos', to: '/', icon: 'mdi-play-box-multiple-outline' },
   { title: 'Series', to: '/series', icon: 'mdi-folder-play-outline' },
+  { title: 'Tags', to: '/tags', icon: 'mdi-tag-multiple-outline' },
   { title: 'Connections', to: '/connections', icon: 'mdi-graph-outline' },
   { title: 'Music', to: '/music', icon: 'mdi-music-note-outline' },
   ...(user.isAdmin ? [{ title: 'Processing', to: '/status', icon: 'mdi-progress-clock' }] : []),
@@ -32,6 +33,7 @@ const activeTab = computed(() => {
   if (p.startsWith('/status')) return '/status'
   if (p.startsWith('/connections')) return '/connections'
   if (p.startsWith('/music')) return '/music'
+  if (p.startsWith('/tags')) return '/tags'
   if (p === '/' || p.startsWith('/videos')) return '/'
   return null
 })

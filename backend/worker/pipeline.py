@@ -26,7 +26,7 @@ from app import embeddings
 from app import drive
 from app.config import settings
 from app.db import engine
-from app.services import clean_tag_name, slugify
+from app.services import clean_tag_name, get_or_create_tag, slugify
 from worker import gemini
 
 log = logging.getLogger("worker.pipeline")
@@ -689,7 +689,13 @@ Write:
 - tags: up to 12 tags someone would search for: people named in the video, places, landmarks,
   organisations or events, time periods, and the main topics. Short names in English ("Aruba",
   "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video" or "news".
-  at = MM:SS where it first comes up, if you can tell."""
+  at = MM:SS where it first comes up, if you can tell.
+  The material ends with the library's existing tags. When one means the same thing as a tag
+  you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag
+  for the same person, place or subject: names that look alike can be different (World War I
+  and World War II; two people with similar names), so give a new tag when in doubt."""
+
+EXISTING_TAGS_IN_PROMPT = 500  # the most used ones; enough to cover the recurring subjects
 
 
 def summarize_and_tag(ctx: Context) -> None:
@@ -704,6 +710,13 @@ def summarize_and_tag(ctx: Context) -> None:
         frames = db.execute(
             text("SELECT t_s, ocr_text, description FROM frames WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
         ).all()
+        existing_tags = db.execute(
+            text(
+                "SELECT t.name FROM tags t JOIN video_tags vt ON vt.tag_id = t.id WHERE vt.video_id <> :id"
+                " GROUP BY t.id ORDER BY count(DISTINCT vt.video_id) DESC, t.name LIMIT :n"
+            ),
+            {"id": ctx.id, "n": EXISTING_TAGS_IN_PROMPT},
+        ).scalars().all()
     if not speech and not frames:
         log.info("nothing to summarise")
         return
@@ -719,6 +732,8 @@ def summarize_and_tag(ctx: Context) -> None:
     for t, ocr, desc in frames:
         lines.append(f"[{mmss(t)}] {desc or ''}" + (f" Text: {ocr}" if ocr else ""))
     material = "\n".join(lines)[:400_000]
+    if existing_tags:
+        material += "\n\nExisting tags: " + "; ".join(existing_tags)
 
     try:
         result = gemini.generate_json([SUMMARY_PROMPT, material], SUMMARY_SCHEMA, ctx.usage, "summary")
@@ -730,21 +745,17 @@ def summarize_and_tag(ctx: Context) -> None:
     with engine.begin() as db:
         db.execute(text("UPDATE videos SET summary = :s, updated_at = now() WHERE id = :id"), {"s": summary, "id": ctx.id})
         db.execute(text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai'"), {"id": ctx.id})
-        seen: set[str] = set()
+        seen: set[int] = set()
         for tag in result.get("tags", [])[:12]:
             name = clean_tag_name(tag.get("name") or "")[:80]
-            slug = slugify(name)
-            if not slug or slug in seen:
+            if not slugify(name):
                 continue
-            seen.add(slug)
             kind = tag.get("kind") if tag.get("kind") in TAG_KINDS else "topic"
-            tag_id = db.execute(
-                text(
-                    "INSERT INTO tags (slug, name, kind) VALUES (:slug, :name, :kind)"
-                    " ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug RETURNING id"
-                ),
-                {"slug": slug, "name": name, "kind": kind},
-            ).scalar()
+            # Follows merges: a name an admin merged into another tag gets that tag.
+            tag_id = get_or_create_tag(db, name, kind)["id"]
+            if tag_id in seen:
+                continue
+            seen.add(tag_id)
             db.execute(
                 text(
                     "INSERT INTO video_tags (video_id, tag_id, source, t_s) VALUES (:v, :t, 'ai', :at)"

@@ -96,6 +96,8 @@ export interface VideoHit {
   series_name: string | null
   snippet: string | null
 }
+export interface TagCount { id: number; name: string; slug: string; kind: string; video_count: number }
+export interface TagDuplicate { a: TagCount; b: TagCount; similarity: number }
 export interface SearchResults { videos: VideoHit[]; moments: SearchHit[] }
 /** A moment found by meaning; kind is the chunk type: transcript, frame, summary or note. */
 export interface SemanticHit {
@@ -133,6 +135,11 @@ export const api = {
   },
   status: () => request<ProcessingStatus>('GET', '/api/admin/status'),
   reprocess: (videoId: string) => request<unknown>('POST', `/api/admin/videos/${videoId}/reprocess`),
+  allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
+  tagDuplicates: () => request<TagDuplicate[]>('GET', '/api/admin/tags/duplicates'),
+  mergeTag: (tagId: number, intoTagId: number) =>
+    request<unknown>('POST', `/api/admin/tags/${tagId}/merge`, { into_tag_id: intoTagId }),
+  markTagsDistinct: (a: number, b: number) => request<void>('POST', '/api/admin/tags/distinct', { tag_a: a, tag_b: b }),
   seriesList: () => request<SeriesSummary[]>('GET', '/api/series'),
   series: (id: string | number) => request<SeriesDetail>('GET', `/api/series/${id}`),
   video: (id: string) => request<VideoDetail>('GET', `/api/videos/${id}`),

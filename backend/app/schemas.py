@@ -41,3 +41,8 @@ class TagIn(BaseModel):
 
 class TagMerge(BaseModel):
     into_tag_id: int
+
+
+class TagPair(BaseModel):
+    tag_a: int
+    tag_b: int
