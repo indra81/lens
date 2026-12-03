@@ -133,4 +133,6 @@ def test_clean_subject():
     assert clean_subject("  Great Sphinx of Giza. ", "landmark") == ("Great Sphinx of Giza", "landmark")
     assert clean_subject("Some presenter", "none") == (None, None)
     assert clean_subject("", "statue") == (None, None)
+    assert clean_subject("Eye of Providence on the dollar bill", "symbol") == (
+        "Eye of Providence on the dollar bill", "symbol")
     assert clean_subject("Statue", "person") == (None, None)   # people are never subjects

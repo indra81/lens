@@ -368,7 +368,7 @@ def transcribe(ctx: Context) -> None:
 
 # Kinds of "key visuals": notable things worth a screenshot on the detail page.
 # Each subject gets one screenshot per video (its first sighting); there is no limit.
-SUBJECT_KINDS = ["landmark", "statue", "place", "artifact", "artwork", "map", "event"]
+SUBJECT_KINDS = ["landmark", "statue", "place", "artifact", "artwork", "map", "event", "symbol"]
 
 FRAMES_SCHEMA = {
     "type": "OBJECT",
@@ -413,8 +413,14 @@ FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
     artwork   a painting, mural, mosaic, illustration of a historical scene
     map       a map, diagram of a site, reconstruction drawing
     event     archival photo or footage of a historical event (a war, disaster, launch, ceremony)
+    symbol    a symbol, emblem or hidden motif the frame draws attention to, often esoteric or
+              easy to miss: Eye of Providence, ouroboros, compass and square, pentagram, ankh,
+              Flower of Life or other sacred geometry, a symbol hidden in a painting, building
+              or banknote. Prefer symbol over the kind of the object it is on when the frame is
+              about the symbol. Name the symbol and where it appears ("Eye of Providence on the
+              dollar bill"). A channel, brand or company logo is not a symbol.
   subject is a short specific name, e.g. "Great Sphinx of Giza", "Hagia Sophia interior",
-  "Apollo 11 launch", "Map of the Roman Empire"; when unsure of the exact identity, describe it
+  "Apollo 11 launch", "Map of the Roman Empire", "Ouroboros in an alchemy manuscript"; when unsure of the exact identity, describe it
   briefly instead ("Bronze statue of a seated pharaoh"). Use subject "" and subject_kind "none"
   for presenters, interviews, talking heads, crowds, generic scenery or stock footage, logos,
   title cards, and frames that only show text. Never identify a person by their face: people

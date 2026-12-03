@@ -30,6 +30,7 @@ const VISUAL_KINDS: Record<string, { label: string; icon: string }> = {
   artwork: { label: 'Artworks', icon: 'mdi-palette-outline' },
   map: { label: 'Maps', icon: 'mdi-map-outline' },
   event: { label: 'Historical events', icon: 'mdi-history' },
+  symbol: { label: 'Symbols & hidden motifs', icon: 'mdi-eye-outline' },
 }
 const keyVisuals = computed(() => video.value?.frames.filter((f) => f.subject && f.screenshot_url) ?? [])
 const visualKinds = computed(() => [...new Set(keyVisuals.value.map((f) => f.subject_kind!))])
