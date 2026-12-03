@@ -29,7 +29,33 @@ export interface SeriesSummary { id: number; name: string; slug: string; descrip
 export interface SeriesDetail { id: number; name: string; slug: string; description: string | null; episodes: Episode[] }
 
 export interface Segment { start_s: number; end_s: number; text: string; language: string | null; translation: string | null }
-export interface Frame { id: number; t_s: number; has_text: boolean; ocr_text: string | null; description: string | null; screenshot_url: string | null }
+export interface Frame {
+  id: number
+  t_s: number
+  has_text: boolean
+  ocr_text: string | null
+  description: string | null
+  screenshot_url: string | null
+  /** A notable thing the frame shows ("Great Sphinx of Giza"), with its kind; null otherwise. */
+  subject: string | null
+  subject_kind: string | null
+}
+
+/** Tags as a network: linked when they appear on the same videos. */
+export interface TagNode { id: number; name: string; slug: string; kind: string; video_count: number }
+export interface TagLink { source: number; target: number; shared: number }
+export interface Connections { nodes: TagNode[]; links: TagLink[]; tagged_videos: number }
+
+/** One song and the videos it plays in (times = seconds where it starts in that video). */
+export interface Song {
+  title: string
+  artist: string | null
+  album: string | null
+  cover_url: string | null
+  musicbrainz_url: string | null
+  fingerprinted: boolean
+  videos: { video_id: string; title: string; thumbnail_url: string | null; times: number[] }[]
+}
 export interface Track {
   start_s: number | null
   end_s: number | null
@@ -107,6 +133,9 @@ export const api = {
   removeTag: (videoId: string, tagId: number) => request<void>('DELETE', `/api/videos/${videoId}/tags/${tagId}`),
   addNote: (videoId: string, body: string, t_s?: number) => request<Note>('POST', `/api/videos/${videoId}/notes`, { body, t_s }),
   deleteNote: (noteId: number) => request<void>('DELETE', `/api/notes/${noteId}`),
+  music: () => request<Song[]>('GET', '/api/music'),
+  connections: (minVideos = 1, limit = 200) =>
+    request<Connections>('GET', `/api/connections?min_videos=${minVideos}&limit=${limit}`),
 }
 
 export function formatTime(s: number | null | undefined): string {

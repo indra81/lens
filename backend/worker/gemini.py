@@ -18,6 +18,7 @@ log = logging.getLogger("worker.gemini")
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 RETRY_STATUS = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 6
+MAX_WAIT = 300.0  # seconds; caps the retryDelay Gemini asks for
 
 # Gemini 3.5 Flash-Lite list prices per million tokens (USD), for the cost estimate in the logs.
 PRICE_IN = 0.30
@@ -115,7 +116,8 @@ def generate_json(
             _wait(attempt, None)
             continue
         if r.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS:
-            log.warning("Gemini %s (attempt %d), retrying", r.status_code, attempt)
+            # The message says which limit was hit (per minute or per day, requests or tokens).
+            log.warning("Gemini %s (attempt %d), retrying: %s", r.status_code, attempt, _message(r)[:300])
             _wait(attempt, r)
             continue
         if r.status_code != 200:
@@ -142,7 +144,7 @@ def generate_json(
     raise GeminiError("Gemini failed after retries")
 
 
-def _wait(attempt: int, r: httpx.Response | None) -> None:
+def _wait(attempt: int, r: httpx.Response | None) -> float:
     delay = min(120.0, 5.0 * 2 ** (attempt - 1))
     if r is not None:
         # Rate limits say how long to wait: details[].retryDelay = "17s"
@@ -150,13 +152,29 @@ def _wait(attempt: int, r: httpx.Response | None) -> None:
             for d in r.json().get("error", {}).get("details", []):
                 if d.get("retryDelay"):
                     delay = max(delay, float(d["retryDelay"].rstrip("s")) + 1)
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, TypeError):
             pass
+    # Never trust the server's delay blindly: one 429 once put the worker to sleep for hours.
+    # Waiting at most MAX_WAIT and asking again is harmless; a still-exhausted quota just
+    # answers 429 again, and after MAX_ATTEMPTS the job fails and the queue retries it later.
+    if delay > MAX_WAIT:
+        log.warning("Gemini asked to wait %.0fs; waiting %.0fs and trying again", delay, MAX_WAIT)
+        delay = MAX_WAIT
     time.sleep(delay)
+    return delay
 
 
 def _message(r: httpx.Response) -> str:
     try:
-        return r.json()["error"]["message"]
+        error = r.json()["error"]
     except (ValueError, KeyError, TypeError):
         return r.text[:300]
+    # A 429 names the exhausted quota, e.g. GenerateContentInputTokensPerModelPerDay-PaidTier1.
+    quotas = [
+        f"{v.get('quotaId')} (limit {v.get('quotaValue')})"
+        for d in error.get("details", [])
+        for v in d.get("violations", [])
+        if v.get("quotaId")
+    ]
+    message = error.get("message", "").split(" For more information")[0]
+    return f"{message} [{', '.join(quotas)}]" if quotas else message

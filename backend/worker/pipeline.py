@@ -366,6 +366,10 @@ def transcribe(ctx: Context) -> None:
     log.info("transcript: %d segments, %d music stretches", len(rows), len(ctx.music))
 
 
+# Kinds of "key visuals": notable things worth a screenshot on the detail page.
+# Each subject gets one screenshot per video (its first sighting); there is no limit.
+SUBJECT_KINDS = ["landmark", "statue", "place", "artifact", "artwork", "map", "event"]
+
 FRAMES_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -378,8 +382,10 @@ FRAMES_SCHEMA = {
                     "has_text": {"type": "BOOLEAN"},
                     "ocr_text": {"type": "STRING"},
                     "description": {"type": "STRING"},
+                    "subject": {"type": "STRING"},
+                    "subject_kind": {"type": "STRING", "enum": SUBJECT_KINDS + ["none"]},
                 },
-                "required": ["frame", "has_text", "ocr_text", "description"],
+                "required": ["frame", "has_text", "ocr_text", "description", "subject", "subject_kind"],
             },
         }
     },
@@ -397,7 +403,22 @@ FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
   translation in [brackets] if it is not English). Otherwise "".
 - description: one plain English sentence on what is shown: people (name them only if a caption
   or text names them, or they are clearly a well-known public figure), place, landmark,
-  objects, what is happening."""
+  objects, what is happening.
+- subject / subject_kind: the one notable thing the frame is about, if any, worth remembering
+  from the video. subject_kind is one of:
+    landmark  a monument, famous building, ruin, temple, pyramid, bridge
+    statue    a statue, sculpture, relief, carving
+    place     a recognisable city, site, region or natural feature (not generic scenery)
+    artifact  a historical or museum object, tool, weapon, coin, manuscript, inscription
+    artwork   a painting, mural, mosaic, illustration of a historical scene
+    map       a map, diagram of a site, reconstruction drawing
+    event     archival photo or footage of a historical event (a war, disaster, launch, ceremony)
+  subject is a short specific name, e.g. "Great Sphinx of Giza", "Hagia Sophia interior",
+  "Apollo 11 launch", "Map of the Roman Empire"; when unsure of the exact identity, describe it
+  briefly instead ("Bronze statue of a seated pharaoh"). Use subject "" and subject_kind "none"
+  for presenters, interviews, talking heads, crowds, generic scenery or stock footage, logos,
+  title cards, and frames that only show text. Never identify a person by their face: people
+  are not subjects."""
 
 
 def analyze_frames(ctx: Context) -> None:
@@ -409,6 +430,8 @@ def analyze_frames(ctx: Context) -> None:
         return
 
     rows: list[dict] = []
+    seen_subjects: set[str] = set()
+    key_visuals = 0
     for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
         batch = ctx.keyframes[b:b + FRAMES_PER_CALL]
         parts: list[dict | str] = [FRAMES_PROMPT]
@@ -429,8 +452,14 @@ def analyze_frames(ctx: Context) -> None:
             kf = batch[n - 1]
             ocr = (f.get("ocr_text") or "").strip()
             has_text = bool(f.get("has_text")) and bool(ocr)
+            subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
+            new_subject = False
+            if subject and subject.lower() not in seen_subjects:
+                seen_subjects.add(subject.lower())
+                key_visuals += 1
+                new_subject = True
             shot = None
-            if has_text:
+            if has_text or new_subject:
                 shots_dir.mkdir(parents=True, exist_ok=True)
                 name = f"{kf.t_s:08.1f}.jpg"
                 shutil.copyfile(kf.path, shots_dir / name)
@@ -442,18 +471,29 @@ def analyze_frames(ctx: Context) -> None:
                 "ocr": ocr if has_text else None,
                 "desc": (f.get("description") or "").strip() or None,
                 "shot": shot,
+                "subject": subject if new_subject else None,
+                "kind": kind if new_subject else None,
             })
 
     if rows:
         with engine.begin() as db:
             db.execute(
                 text(
-                    "INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path)"
-                    " VALUES (:id, :t, :has_text, :ocr, :desc, :shot)"
+                    "INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path,"
+                    " subject, subject_kind) VALUES (:id, :t, :has_text, :ocr, :desc, :shot, :subject, :kind)"
                 ),
                 rows,
             )
-    log.info("frames: %d analysed, %d with text", len(rows), sum(r["has_text"] for r in rows))
+    log.info("frames: %d analysed, %d with text, %d key visuals",
+             len(rows), sum(r["has_text"] for r in rows), key_visuals)
+
+
+def clean_subject(subject, kind) -> tuple[str | None, str | None]:
+    """The model's subject, or (None, None) when it isn't a usable key visual."""
+    subject = " ".join(str(subject or "").split()).strip(" .")[:120]
+    if kind not in SUBJECT_KINDS or len(subject) < 3:
+        return None, None
+    return subject, kind
 
 
 def _jpeg_for_gemini(path: Path) -> bytes:

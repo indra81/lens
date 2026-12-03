@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, type VideoDetail } from '../api'
+import { api, formatTime, type Frame, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -19,7 +19,25 @@ const newNote = ref('')
 const noteAtTime = ref(true)
 const busy = ref(false)
 
-const screenshots = computed(() => video.value?.frames.filter((f) => f.screenshot_url) ?? [])
+const screenshots = computed(() => video.value?.frames.filter((f) => f.has_text && f.screenshot_url) ?? [])
+
+// Key visuals: the first sighting of each notable thing (statue, landmark, place...), with a screenshot.
+const VISUAL_KINDS: Record<string, { label: string; icon: string }> = {
+  landmark: { label: 'Landmarks', icon: 'mdi-bank' },
+  statue: { label: 'Statues', icon: 'mdi-pillar' },
+  place: { label: 'Places', icon: 'mdi-image-filter-hdr' },
+  artifact: { label: 'Artifacts', icon: 'mdi-treasure-chest' },
+  artwork: { label: 'Artworks', icon: 'mdi-palette-outline' },
+  map: { label: 'Maps', icon: 'mdi-map-outline' },
+  event: { label: 'Historical events', icon: 'mdi-history' },
+}
+const keyVisuals = computed(() => video.value?.frames.filter((f) => f.subject && f.screenshot_url) ?? [])
+const visualKinds = computed(() => [...new Set(keyVisuals.value.map((f) => f.subject_kind!))])
+const visualKind = ref<string | null>(null)  // filter; null = all
+const shownVisuals = computed(() =>
+  visualKind.value ? keyVisuals.value.filter((f) => f.subject_kind === visualKind.value) : keyVisuals.value,
+)
+const enlarged = ref<Frame | null>(null)  // screenshot shown large in a dialog
 const aiTags = computed(() => video.value?.tags.filter((t) => t.source === 'ai') ?? [])
 const memberTags = computed(() => video.value?.tags.filter((t) => t.source === 'member') ?? [])
 // Position in the series, for "3 of 8" and previous/next links.
@@ -196,6 +214,47 @@ onMounted(load)
           @keydown.enter="addTag"
         />
       </div>
+
+      <template v-if="keyVisuals.length">
+        <h2 class="section-title"><v-icon icon="mdi-image-search-outline" class="mr-2" />Key visuals</h2>
+        <v-chip-group v-if="visualKinds.length > 1" v-model="visualKind" color="primary" class="mb-2">
+          <v-chip v-for="k in visualKinds" :key="k" :value="k" :prepend-icon="VISUAL_KINDS[k]?.icon" variant="tonal" size="small" filter>
+            {{ VISUAL_KINDS[k]?.label ?? k }}
+          </v-chip>
+        </v-chip-group>
+        <v-row dense>
+          <v-col v-for="f in shownVisuals" :key="f.id" cols="6" sm="4" md="3">
+            <v-card variant="flat" border class="h-100" @click="enlarged = f">
+              <v-img :src="f.screenshot_url!" :alt="f.subject ?? ''" aspect-ratio="16/9" cover />
+              <v-card-text class="pa-2">
+                <div class="text-body-2 font-weight-medium clamp-2">{{ f.subject }}</div>
+                <div class="d-flex align-center ga-1 mt-1 text-caption text-medium-emphasis">
+                  <v-icon :icon="VISUAL_KINDS[f.subject_kind!]?.icon" size="small" />
+                  {{ formatTime(f.t_s) }}
+                </div>
+              </v-card-text>
+            </v-card>
+          </v-col>
+        </v-row>
+      </template>
+
+      <v-dialog :model-value="!!enlarged" max-width="1100" @update:model-value="enlarged = null">
+        <v-card v-if="enlarged">
+          <v-img :src="enlarged.screenshot_url!" :alt="enlarged.subject ?? ''" max-height="75vh" contain />
+          <v-card-text class="d-flex flex-wrap align-center ga-2">
+            <v-icon :icon="VISUAL_KINDS[enlarged.subject_kind!]?.icon" />
+            <span class="text-subtitle-1 font-weight-medium">{{ enlarged.subject }}</span>
+            <span class="text-medium-emphasis">{{ enlarged.description }}</span>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="enlarged = null">Close</v-btn>
+            <v-btn color="primary" variant="flat" prepend-icon="mdi-play" @click="seek(enlarged.t_s); enlarged = null">
+              Play from {{ formatTime(enlarged.t_s) }}
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
 
       <template v-if="screenshots.length">
         <h2 class="section-title"><v-icon icon="mdi-text-box-outline" class="mr-2" />Text on screen</h2>

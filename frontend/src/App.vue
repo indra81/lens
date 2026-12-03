@@ -19,6 +19,8 @@ const mobileSearch = ref(false)  // small screens: search opens in a row under t
 const nav = [
   { title: 'Videos', to: '/', icon: 'mdi-play-box-multiple-outline' },
   { title: 'Series', to: '/series', icon: 'mdi-folder-play-outline' },
+  { title: 'Connections', to: '/connections', icon: 'mdi-graph-outline' },
+  { title: 'Music', to: '/music', icon: 'mdi-music-note-outline' },
   ...(user.isAdmin ? [{ title: 'Processing', to: '/status', icon: 'mdi-progress-clock' }] : []),
 ]
 
@@ -27,6 +29,8 @@ const activeTab = computed(() => {
   const p = route.path
   if (p.startsWith('/series')) return '/series'
   if (p.startsWith('/status')) return '/status'
+  if (p.startsWith('/connections')) return '/connections'
+  if (p.startsWith('/music')) return '/music'
   if (p === '/' || p.startsWith('/videos')) return '/'
   return null
 })
@@ -53,7 +57,7 @@ const initials = user.name
 
 <template>
   <v-app>
-    <v-app-bar id="app-bar" height="80" elevation="1" scroll-behavior="elevate">
+    <v-app-bar id="app-bar" height="80" flat>
       <v-app-bar-nav-icon v-if="smAndDown" @click="drawer = !drawer" />
       <RouterLink to="/" class="brand ml-4 mr-8">
         <v-icon icon="mdi-aperture" color="primary" size="34" class="mr-2" />

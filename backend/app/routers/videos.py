@@ -133,7 +133,7 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
     frames = []
     for r in db.execute(
         text(
-            "SELECT id, t_s, has_text, ocr_text, description, screenshot_path FROM frames"
+            "SELECT id, t_s, has_text, ocr_text, description, screenshot_path, subject, subject_kind FROM frames"
             " WHERE video_id = :id ORDER BY t_s"
         ),
         p,

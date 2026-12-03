@@ -10,6 +10,8 @@ import SearchView from './views/SearchView.vue'
 import SeriesList from './views/SeriesList.vue'
 import SeriesDetail from './views/SeriesDetail.vue'
 import StatusView from './views/StatusView.vue'
+import ConnectionsView from './views/ConnectionsView.vue'
+import MusicView from './views/MusicView.vue'
 import './style.css'
 
 const router = createRouter({
@@ -20,6 +22,8 @@ const router = createRouter({
     { path: '/series', component: SeriesList },
     { path: '/series/:id', component: SeriesDetail, props: true },
     { path: '/search', component: SearchView },
+    { path: '/connections', component: ConnectionsView },
+    { path: '/music', component: MusicView },
     { path: '/status', component: StatusView },
   ],
   scrollBehavior: () => ({ top: 0 }),

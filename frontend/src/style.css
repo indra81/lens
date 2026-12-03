@@ -19,7 +19,9 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 #app-footer .brand-name { font-size: 0.9rem; }
 #app-bar .v-tab { letter-spacing: 0.1rem; }
 #app-bar .v-tab::before { display: none; }          /* no hover wash, like the theme */
-#app-bar .v-tab__slider { max-width: 24px; margin: 0 auto; height: 3px; }
+/* A full-width line under the bar; the active tab's underline spans the whole tab and sits on it. */
+#app-bar { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)) !important; }
+#app-bar .v-tab__slider { height: 3px; }
 
 .page-title, .section-title {
   position: relative; font-family: 'Work Sans', sans-serif; font-weight: 700;
@@ -48,6 +50,7 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 .thumb-card .badge, .v-img .badge { position: absolute; right: 6px; bottom: 6px; opacity: 0.85; }
 .title-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .clamp-4 { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ep-number { width: 2rem; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Video page */

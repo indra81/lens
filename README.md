@@ -58,6 +58,7 @@ server setup, and its nginx needs the Let's Encrypt certificates that only exist
 
 ```bash
 curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker ubuntu   # log out and in
+sudo apt-get install -y make rsync     # make for make import-data/backup/restore, rsync for the deploy
 sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
@@ -65,12 +66,38 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 **2. DNS.** A records for `lens.missiv.online` and `auth.missiv.online` → the server's
 Elastic IP. Open ports 80 and 443 in the instance's security group.
 
-**3. Folder.** The deploy workflow fills `/opt/lens`: the compose file, Keycloak realm and
-database init, plus `.env` and the Drive key written from the GitHub secrets (see **CI/CD**).
-Nothing secret is made by hand on the server.
+**3. Folder and the `deploy` user.** Lens runs as its own Linux user, `deploy`, separate from
+`ubuntu` (your login, desktop and other jobs). GitHub Actions logs in as `deploy` with a key of
+its own and fills `/opt/lens`: the compose file, Keycloak realm and database init, plus `.env`
+and the Drive key written from the GitHub secrets (see **CI/CD**). Nothing secret is made by
+hand on the server.
+
+On the Mac, a key just for the deploy; copy the line it prints:
 
 ```bash
-sudo mkdir -p /opt/lens && sudo chown ubuntu /opt/lens && cd /opt/lens
+ssh-keygen -t ed25519 -N "" -C "lens-deploy" -f ~/.ssh/lens_deploy && cat ~/.ssh/lens_deploy.pub
+```
+
+On the server, with that line between the quotes:
+
+```bash
+sudo adduser --disabled-password --gecos "" deploy && sudo usermod -aG docker deploy
+sudo mkdir -p /opt/lens && sudo chown deploy:deploy /opt/lens
+sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+echo 'restrict ssh-ed25519 AAAA... lens-deploy' | sudo tee /home/deploy/.ssh/authorized_keys >/dev/null
+sudo chown deploy:deploy /home/deploy/.ssh/authorized_keys && sudo chmod 600 /home/deploy/.ssh/authorized_keys
+```
+
+`deploy` has no password, so it can only log in with that key. `restrict` allows running
+commands and copying files, but no interactive shell or tunnels. Membership of the `docker`
+group amounts to root on this server, so protect the key (it lives in the GitHub secrets).
+Test from the Mac: `ssh -i ~/.ssh/lens_deploy deploy@<server> 'docker ps'`.
+
+**All server commands below run as `deploy` in `/opt/lens`.** From your `ubuntu` login:
+
+```bash
+sudo -iu deploy
+cd /opt/lens
 ```
 
 The Videos folder is shared with the service account's email as Viewer, so it can stay Restricted.
@@ -83,10 +110,10 @@ docker run --rm -p 80:80 -v "$PWD/certbot/conf:/etc/letsencrypt" certbot/certbot
   --email <your-email> --agree-tos --no-eff-email
 ```
 
-Renewal, via `crontab -e`:
+Renewal, via `crontab -e` as `deploy`:
 
 ```
-0 3 * * * cd /opt/lens && docker compose --profile certbot run --rm certbot && docker compose exec nginx nginx -s reload
+0 3 * * * cd /opt/lens && make renew >> $HOME/lens-renew.log 2>&1
 ```
 
 **5. Start.** Deploys come from GitHub Actions (see **CI/CD** below): merge to `main`, then
@@ -198,16 +225,16 @@ and the default encryption on. Under Management → *Create lifecycle rule*: pre
 **3. AWS CLI on the server, the bucket name, a first backup:**
 
 ```bash
-sudo snap install aws-cli --classic                # on the server
+sudo snap install aws-cli --classic                # on the server, as ubuntu
 gh variable set BACKUP_S3_BUCKET --body <bucket>   # on the Mac, then redeploy the current tag
-make backup && make backup-list                    # on the server, in /opt/lens
+make backup && make backup-list                    # on the server, as deploy in /opt/lens
 make restore BACKUP=<time from the list> ARGS=--check
 ```
 
 `--check` restores into scratch databases, prints the numbers next to the live ones, and drops
 them again. It changes nothing, so it's worth repeating now and then.
 
-**4. Nightly**, via `crontab -e` on the server (after the 03:00 certificate renewal):
+**4. Nightly**, via `crontab -e` as `deploy` (after the 03:00 certificate renewal):
 
 ```
 30 3 * * * cd /opt/lens && scripts/backup.sh >> $HOME/lens-backup.log 2>&1
@@ -255,10 +282,10 @@ continues on the server):
 ```bash
 make worker-stop                     # finishes the current video, then stops processing and Drive syncs
 make export-data                     # backups/lens.dump and backups/media.tar
-rsync -av --progress backups/ ubuntu@<server>:/opt/lens/backups/
+rsync -av --progress -e "ssh -i ~/.ssh/lens_deploy" backups/ deploy@<server>:/opt/lens/backups/
 ```
 
-**3. On the server:**
+**3. On the server**, as `deploy`:
 
 ```bash
 cd /opt/lens && make import-data     # stops api/worker, restores, starts them again
@@ -309,12 +336,7 @@ still in ghcr.io). Redeploying the current tag also puts changed secrets on the 
 On a private repository on GitHub Free there are no environments or required reviewers, so
 everything is a *repository* secret or variable (Settings → Secrets and variables → Actions).
 
-**1. A deploy key** just for GitHub Actions (on your Mac):
-
-```bash
-ssh-keygen -t ed25519 -N "" -C "lens-deploy" -f ~/.ssh/lens_deploy
-ssh-copy-id -i ~/.ssh/lens_deploy.pub ubuntu@<server>    # or append the .pub to ~/.ssh/authorized_keys
-```
+**1. The `deploy` user and its key**: see step 3 of *Deploying to the EC2 server*.
 
 GitHub's runners connect from changing addresses, so the security group must allow SSH (22)
 from anywhere; keep password login off (the Ubuntu default on EC2).
@@ -323,12 +345,20 @@ from anywhere; keep password login off (the Ubuntu default on EC2).
 
 **3. The server secrets:**
 
+On the Mac. Use the same address everywhere (the Elastic IP, or a host name pointing to it):
+SSH checks the server's key against exactly that address.
+
 ```bash
-gh secret set DEPLOY_HOST --body "<Elastic IP or host name>"
-gh secret set DEPLOY_USER --body ubuntu
+gh secret set DEPLOY_HOST --body "<server>"
+gh secret set DEPLOY_USER --body deploy
 gh secret set DEPLOY_SSH_KEY < ~/.ssh/lens_deploy
 ssh-keyscan -t ed25519 <server> | gh secret set DEPLOY_KNOWN_HOSTS
 ```
+
+`DEPLOY_KNOWN_HOSTS` lets the deploy recognise the real server and refuse an impostor. To be
+sure `ssh-keyscan` talked to your server, compare fingerprints: on the Mac
+`ssh-keyscan -t ed25519 <server> | ssh-keygen -lf -`, on the server
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Both lines must show the same `SHA256:...`.
 
 **4. The app configuration**, copied from your `.env` and `secrets/drive-service-account.json`
 (use a separate file if production values differ, e.g. `make github-secrets ENV_FILE=.env.production`):

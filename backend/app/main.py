@@ -3,11 +3,12 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.db import engine
-from app.routers import admin, community, ingest, media, search, series, videos
+from app.routers import admin, community, connections, ingest, media, music, search, series, videos
 
 app = FastAPI(title=f"{settings.app_name} API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 
-for r in (ingest.router, videos.router, media.router, community.router, search.router, series.router, admin.router):
+for r in (ingest.router, videos.router, media.router, community.router, search.router, series.router, admin.router,
+          connections.router, music.router):
     app.include_router(r)
 
 

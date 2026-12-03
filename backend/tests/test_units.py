@@ -110,3 +110,27 @@ def test_media_path_allows_frames_folder_only():
     assert not MEDIA_PATH.match(f"{vid}/../secret.jpg")
     assert not MEDIA_PATH.match(f"{vid}/other/x.jpg")
     assert not MEDIA_PATH.match(f"{vid}/frames/../x.jpg")
+
+
+def test_gemini_wait_is_capped(monkeypatch):
+    """A huge retryDelay from Gemini must not freeze the worker for hours."""
+    import httpx
+    from worker import gemini
+
+    slept = []
+    monkeypatch.setattr(gemini.time, "sleep", slept.append)
+    huge = httpx.Response(429, json={"error": {"details": [{"retryDelay": "40000s"}]}})
+    assert gemini._wait(1, huge) == gemini.MAX_WAIT
+    short = httpx.Response(429, json={"error": {"details": [{"retryDelay": "17s"}]}})
+    assert gemini._wait(1, short) == 18
+    assert gemini._wait(1, httpx.Response(503, text="busy")) == 5
+    assert slept == [gemini.MAX_WAIT, 18, 5]
+
+
+def test_clean_subject():
+    from worker.pipeline import clean_subject
+
+    assert clean_subject("  Great Sphinx of Giza. ", "landmark") == ("Great Sphinx of Giza", "landmark")
+    assert clean_subject("Some presenter", "none") == (None, None)
+    assert clean_subject("", "statue") == (None, None)
+    assert clean_subject("Statue", "person") == (None, None)   # people are never subjects

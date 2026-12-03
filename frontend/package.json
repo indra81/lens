@@ -12,12 +12,14 @@
     "@fontsource/pt-sans": "5.1.1",
     "@fontsource/work-sans": "5.1.1",
     "@mdi/font": "7.4.47",
+    "d3-force": "3.0.0",
     "keycloak-js": "^26.0.7",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0",
     "vuetify": "3.7.6"
   },
   "devDependencies": {
+    "@types/d3-force": "3.0.10",
     "@vitejs/plugin-vue": "^5.2.1",
     "sass": "1.83.4",
     "typescript": "~5.6.3",
