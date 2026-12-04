@@ -304,22 +304,30 @@ make release VERSION=v1.0.0          # first deploy: creates the empty database 
 ```
 
 **2. On the Mac**, once `make status` shows nothing left (or earlier: whatever is still queued
-continues on the server):
+continues on the server). Stop the worker first, so the export has everything and the Mac doesn't
+keep analysing videos the server will also take:
 
 ```bash
 make worker-stop                     # finishes the current video, then stops processing and Drive syncs
-make export-data                     # backups/lens.dump and backups/media.tar
-rsync -av --progress backups/ ubuntu@<server>:/tmp/lens-backups/
+make export-data                     # backups/lens.dump and backups/media.tar; wait until it prints both sizes
+rsync -av --progress --chmod=Da+rx,Fa+r backups/ <ssh-host>:/tmp/lens-import/
 ```
 
-**3. On the server**, as `deploy` (`sudo -iu deploy`):
+`<ssh-host>` is how you normally SSH into the server: the `Host` alias from `~/.ssh/config` that
+picks the right key (`ubuntu@<domain>` alone gives *Permission denied (publickey)*). `--chmod`
+makes the files readable for the `deploy` user. Use a folder that doesn't exist on the server
+yet: if another user created it, rsync reports `mkstemp … Permission denied` and saves nothing.
+rsync should list both files without errors.
+
+**3. On the server**, after the release's deploy has finished, as `deploy` (`sudo -iu deploy`):
 
 ```bash
-cd /opt/lens && mkdir -p backups && cp /tmp/lens-backups/* backups/
+ls -lh /tmp/lens-import/             # both files, the same sizes as on the Mac
+cd /opt/lens && mkdir -p backups && cp /tmp/lens-import/* backups/
 make import-data                     # stops api/worker, restores, starts them again
 make status                          # same numbers as on the Mac
 rm -r backups && exit
-rm -r /tmp/lens-backups              # back as ubuntu
+sudo rm -rf /tmp/lens-import         # back as ubuntu
 ```
 
 **4. Turn the server's Drive sync on** and redeploy the same tag (Actions → Deploy → *Run
