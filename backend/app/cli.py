@@ -3,6 +3,10 @@
     # Add every video on Drive (sub folders included) and update series from the folders.
     # --folder-id defaults to DRIVE_ROOT_FOLDER_ID in .env. Safe to run again.
     docker compose exec api python -m app.cli backfill [--folder-id <DRIVE_FOLDER_ID>] [--dry-run]
+
+    # Existing tags that name a dynasty, royal house or ruling family: lists them, or with
+    # --apply files them under the kind "dynasty". One Gemini call over the tag names.
+    docker compose exec api python -m app.cli dynasty-tags [--apply]
 """
 
 import argparse
@@ -113,6 +117,47 @@ def reprocess(everything: bool) -> None:
     print(f"{len(ids)} videos to analyse, {queued} newly queued (the rest were already in the queue)")
 
 
+DYNASTY_PROMPT = """Below is a list of tags from a video library, one per line as "id: name".
+Return the ids of the tags that name a dynasty, royal house or ruling family as a whole
+("Habsburg", "House of Savoy", "Tudors", "Ming dynasty", "Medici", "Romanovs", "Rothschild family",
+"Merovingians", "Ptolemaic dynasty"). Not: a single member ("Otto von Habsburg", "Mary Stuart"),
+a country or empire ("Ottoman Empire", "Russia"), a period named as an era ("Ming period"), or
+anything else. When unsure, leave it out."""
+
+
+def dynasty_tags(apply: bool) -> None:
+    """Re-files existing tags that are dynasties. Prints the list; --apply changes the kind."""
+    from worker import gemini  # the worker's Gemini client; same image
+
+    with engine.connect() as db:
+        rows = db.execute(
+            text(
+                "SELECT t.id, t.name, t.kind, count(vt.video_id) AS videos FROM tags t"
+                " LEFT JOIN video_tags vt ON vt.tag_id = t.id WHERE t.kind <> 'dynasty'"
+                " GROUP BY t.id ORDER BY t.id"
+            )
+        ).mappings().all()
+    by_id = {r["id"]: r for r in rows}
+    listing = "\n".join(f"{r['id']}: {r['name']}" for r in rows)
+    schema = {"type": "OBJECT", "properties": {"ids": {"type": "ARRAY", "items": {"type": "INTEGER"}}},
+              "required": ["ids"]}
+    usage = gemini.Usage()
+    result = gemini.generate_json([DYNASTY_PROMPT, listing], schema, usage, "dynasty-tags")
+    found = sorted({i for i in result.get("ids", []) if i in by_id}, key=lambda i: -by_id[i]["videos"])
+    for i in found:
+        r = by_id[i]
+        print(f"  {r['name']}  ({r['kind']} -> dynasty, {r['videos']} videos)")
+    print(f"{len(found)} of {len(rows)} tags are dynasties  [{usage}]")
+    if not found:
+        return
+    if not apply:
+        print("Nothing changed. Run again with --apply to file them under Dynasties.")
+        return
+    with engine.begin() as db:
+        n = db.execute(text("UPDATE tags SET kind = 'dynasty' WHERE id = ANY(:ids)"), {"ids": found}).rowcount
+    print(f"{n} tags filed under Dynasties.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -121,11 +166,15 @@ def main() -> None:
     b.add_argument("--dry-run", action="store_true")
     b.add_argument("--allow-mass-removal", action="store_true", help="remove even if many videos are gone")
     sub.add_parser("status", help="Show processing progress")
+    dy = sub.add_parser("dynasty-tags", help="Find existing tags that are dynasties (--apply to re-file them)")
+    dy.add_argument("--apply", action="store_true")
     r = sub.add_parser("reprocess", help="Queue videos for the AI analysis")
     r.add_argument("--all", action="store_true", help="also videos that were analysed already")
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
     args = parser.parse_args()
+    if args.command == "dynasty-tags":
+        return dynasty_tags(args.apply)
     if args.command == "status":
         status()
         return

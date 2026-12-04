@@ -33,6 +33,9 @@ status: ## Processing progress: done, left, speed, current video, failures
 reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all to redo every video]
 	@docker compose exec api python -m app.cli reprocess $(ARGS)
 
+dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file them]
+	@docker compose exec api python -m app.cli dynasty-tags $(ARGS)
+
 worker-stop: ## Pause video processing and Drive syncs (finishes the current video first)
 	docker compose stop -t 600 worker
 

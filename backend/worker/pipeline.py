@@ -42,7 +42,7 @@ FRAMES_PER_CALL = 12
 FRAME_SAVE_WIDTH = 1280      # screenshots of frames with text
 FRAME_SEND_WIDTH = 768       # what Gemini sees (cheaper, still readable)
 MUSIC_MIN_S = 20             # shorter music stretches are ignored
-TAG_KINDS = ["topic", "person", "place", "landmark", "event", "period", "other"]
+TAG_KINDS = ["topic", "person", "place", "landmark", "event", "period", "dynasty", "other"]
 
 
 @dataclass
@@ -711,8 +711,12 @@ Write:
 - summary: 2 to 4 plain English sentences on what the video is about and what is said or shown.
   Report claims as claims ("he says…"); don't judge them.
 - tags: up to 12 tags someone would search for: people named in the video, places, landmarks,
-  organisations or events, time periods, and the main topics. Short names in English ("Aruba",
-  "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video" or "news".
+  organisations or events, time periods, dynasties, and the main topics. Short names in English
+  ("Aruba", "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video"
+  or "news".
+  kind dynasty: a dynasty, royal house or ruling family ("Habsburg", "House of Savoy", "Tudors",
+  "Ming dynasty", "Medici", "Ptolemaic dynasty"). One member of it is a person; the era it ruled
+  is a period only when named as an era ("Ming period").
   at = MM:SS where it first comes up, if you can tell.
   The material ends with the library's existing tags. When one means the same thing as a tag
   you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag

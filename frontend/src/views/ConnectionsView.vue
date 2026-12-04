@@ -25,6 +25,7 @@ const KINDS: Record<string, { label: string; color: string }> = {
   landmark: { label: 'Landmarks', color: '#ff7043' },
   event: { label: 'Events', color: '#ef5350' },
   period: { label: 'Periods', color: '#a1887f' },
+  dynasty: { label: 'Dynasties', color: '#ffb300' },
   other: { label: 'Other', color: '#78909c' },
 }
 const color = (kind: string) => KINDS[kind]?.color ?? KINDS.other.color

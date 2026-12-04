@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TagKind = Literal["topic", "person", "place", "landmark", "event", "period", "other"]
+TagKind = Literal["topic", "person", "place", "landmark", "event", "period", "dynasty", "other"]
 
 
 class IngestIn(BaseModel):

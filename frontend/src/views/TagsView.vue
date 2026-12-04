@@ -31,6 +31,7 @@ const KINDS: Record<string, { label: string; icon: string; color: string }> = {
   landmark: { label: 'Landmarks', icon: 'mdi-bank', color: 'brown' },
   event: { label: 'Events', icon: 'mdi-calendar-star', color: 'orange-darken-2' },
   period: { label: 'Periods', icon: 'mdi-history', color: 'blue-grey' },
+  dynasty: { label: 'Dynasties', icon: 'mdi-crown-outline', color: 'amber-darken-3' },
   other: { label: 'Other', icon: 'mdi-tag-outline', color: 'grey' },
 }
 const kindCounts = computed(() => {
