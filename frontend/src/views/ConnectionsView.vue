@@ -36,12 +36,12 @@ const error = ref('')
 const hideSingles = ref(false)          // leave out tags that are on only one video
 const activeKinds = ref<string[]>(Object.keys(KINDS))
 const TAG_LIMITS = [50, 100, 150, 200, 300]
-const tagLimit = ref(Number(route.query.limit) || 150)  // the most used tags
+const DEFAULT_LIMIT = 100
+const tagLimit = ref(Number(route.query.limit) || DEFAULT_LIMIT)  // the most used tags
 const expanded = ref(false)              // the graph fills the window
 // With many tags nearly everything links to everything; each tag keeps only its strongest
-// links (plus any link between tags that share several videos), so the structure shows.
-const LINKS_PER_TAG = 4
-const STRONG_LINK = 4
+// links, so the structure shows. (The side panel still lists all of a tag's connections.)
+const LINKS_PER_TAG = 3
 
 // Graph state: plain objects (not reactive) moved by the simulation; `tick` triggers a redraw.
 const nodes = shallowRef<GNode[]>([])
@@ -136,24 +136,26 @@ function build() {
   const old = new Map(nodes.value.map((n) => [n.id, n]))  // keep positions when filtering
   const ns: GNode[] = d.nodes
     .filter((n) => kinds.has(n.kind in KINDS ? n.kind : 'other'))
-    .map((n) => markRaw({ ...n, r: 5 + Math.sqrt(n.video_count) * 4, x: old.get(n.id)?.x, y: old.get(n.id)?.y }))
+    .map((n) => markRaw({ ...n, r: 4 + Math.sqrt(n.video_count) * 2.4, x: old.get(n.id)?.x, y: old.get(n.id)?.y }))
   const ids = new Set(ns.map((n) => n.id))
   const all = d.links.filter((l) => ids.has(l.source) && ids.has(l.target))
   allLinks.value = all
-  // Keep each tag's strongest links (relative to how common the other tag is, so "Italy" doesn't
-  // win every time), plus every link between tags that share several videos.
+  // Keep each tag's strongest links. Strength is the share of videos the two tags have in
+  // common out of all videos with either (Jaccard), so a tag that's on everything ("Conspiracy
+  // theory") isn't every tag's strongest link and the real clusters show. A link needs 2 shared
+  // videos, unless a tag has no better one.
   const count = new Map(ns.map((n) => [n.id, n.video_count]))
   const score = (l: { source: number; target: number; shared: number }) =>
-    l.shared / Math.sqrt(count.get(l.source)! * count.get(l.target)!)
+    l.shared / (count.get(l.source)! + count.get(l.target)! - l.shared)
   const keep = new Set<(typeof all)[number]>()
   const byTag = new Map<number, typeof all>()
   for (const l of all) {
-    if (l.shared >= STRONG_LINK) keep.add(l)
     for (const id of [l.source, l.target]) byTag.set(id, [...(byTag.get(id) ?? []), l])
   }
   for (const list of byTag.values()) {
     list.sort((a, b) => score(b) - score(a) || b.shared - a.shared)
-    list.slice(0, LINKS_PER_TAG).forEach((l) => keep.add(l))
+    const strong = list.filter((l) => l.shared >= 2)
+    ;(strong.length ? strong : list).slice(0, LINKS_PER_TAG).forEach((l) => keep.add(l))
   }
   hiddenLinks.value = all.length - keep.size
   const ls: GLink[] = [...keep].map((l) => markRaw({ source: l.source, target: l.target, shared: l.shared }) as GLink)
@@ -223,7 +225,7 @@ const videoTotal = ref(0)
 const videosLoading = ref(false)
 
 watch(selected, async (n) => {
-  router.replace({ query: { ...(n ? { tag: n.slug } : {}), ...(tagLimit.value !== 150 ? { limit: String(tagLimit.value) } : {}) } })
+  router.replace({ query: { ...(n ? { tag: n.slug } : {}), ...(tagLimit.value !== DEFAULT_LIMIT ? { limit: String(tagLimit.value) } : {}) } })
   videos.value = []
   if (!n) return
   videosLoading.value = true
