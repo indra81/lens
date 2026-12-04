@@ -685,7 +685,7 @@ def _cover_art(ctx: Context, url: str | None, release_group: str | None) -> str 
     return None
 
 
-DATE_PRECISIONS = ["day", "month", "year", "decade", "century", "millennium"]
+DATE_PRECISIONS = ["day", "month", "year", "decade", "century", "millennium", "approx"]
 MAX_DATES = 40
 
 SUMMARY_SCHEMA = {
@@ -715,10 +715,11 @@ SUMMARY_SCHEMA = {
                     "month": {"type": "INTEGER", "description": "1-12, or 0 when not given"},
                     "day": {"type": "INTEGER", "description": "1-31, or 0 when not given"},
                     "precision": {"type": "STRING", "enum": DATE_PRECISIONS},
+                    "years_ago": {"type": "INTEGER", "description": "N for \"N years ago\", else 0"},
                     "event": {"type": "STRING"},
                     "at": {"type": "STRING", "description": "MM:SS where it first comes up, or empty"},
                 },
-                "required": ["label", "year_from", "year_to", "month", "day", "precision", "event", "at"],
+                "required": ["label", "year_from", "year_to", "month", "day", "precision", "years_ago", "event", "at"],
             },
         },
         "dynasties": {
@@ -764,6 +765,9 @@ Write:
   century" 1301 to 1400; "the 1960s" 1960 to 1969. month/day only for an exact date, else 0.
   precision: day, month, year, decade, century or millennium. event: what happened then, at
   most 8 words, in English ("Templars arrested in France"). One entry per date and event.
+  Times given as "N years ago" ("10,000 years ago", "about 17,000 years ago") count too:
+  years_ago = N, precision approx, label as said, year_from and year_to 0 (worked out later).
+  Otherwise years_ago 0. Not durations ("it took 10,000 years") or ages ("17,000 years later").
   at = MM:SS where it first comes up, if you can tell.
   The material ends with the library's existing tags. When one means the same thing as a tag
   you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag
@@ -787,14 +791,32 @@ def named_in(material: str, name: str) -> bool:
     return any(re.search(r"\b" + re.escape(w[:6]), material, re.I) for w in words)
 
 
-def clean_dates(raw: list[dict], source: str) -> list[dict]:
+def clean_dates(raw: list[dict], source: str, ref_year: int | None = None) -> list[dict]:
     """Checks Gemini's dates: plausible years (BC as negatives, no year 0), a valid month/day only
     for exact dates, and for a year, month or day the year's number has to occur in the video's
-    material, so dates Gemini works out (or borrows) itself are left out. Duplicates dropped."""
+    material, so dates Gemini works out (or borrows) itself are left out. "N years ago" becomes an
+    approximate year, counted back from ref_year (when the video was posted; else this year), and
+    N has to occur in the material. Duplicates dropped."""
+    from datetime import date
+
+    ref_year = ref_year or date.today().year
+    # "13,000" and "13.000" count as 13000 when checking that a number occurs.
+    source = re.sub(r"(?<=\d)[,.](?=\d{3}(?!\d))", "", source)
     out: list[dict] = []
     seen: set[tuple] = set()
     for d in raw[:MAX_DATES * 2]:
         try:
+            ago = int(d.get("years_ago") or 0)
+            if ago > 0:
+                # Only a point counted back from now ("10,000 years ago", "a 2,700-year-old
+                # stone"), not a duration ("for 35 years") or a time after some event.
+                if not re.search(r"\bago\b|years?[ -]old", str(d.get("label") or ""), re.I):
+                    continue
+                if not re.search(rf"(?<!\d){ago}(?!\d)", source):
+                    continue
+                year = ref_year - ago
+                year = year if year > 0 else year - 1  # no year 0: 1 year before 1 AD is 1 BC
+                d = {**d, "year_from": year, "year_to": year, "precision": "approx", "month": 0, "day": 0}
             y0, y1 = int(d.get("year_from")), int(d.get("year_to") or d.get("year_from"))
         except (TypeError, ValueError):
             continue
@@ -915,7 +937,8 @@ def summarize_and_tag(ctx: Context) -> None:
         if left_out:
             log.info("dynasties the video doesn't name, left out: %s", left_out)
         db.execute(text("DELETE FROM video_dates WHERE video_id = :id"), {"id": ctx.id})
-        dates = clean_dates(result.get("dates", []), source)
+        posted = ctx.video.get("posted_at")
+        dates = clean_dates(result.get("dates", []), source, posted.year if posted else None)
         if dates:
             db.execute(
                 text(

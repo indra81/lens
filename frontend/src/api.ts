@@ -103,7 +103,7 @@ export interface VideoDate {
   year_to: number
   month: number | null
   day: number | null
-  precision: 'day' | 'month' | 'year' | 'decade' | 'century' | 'millennium'
+  precision: 'day' | 'month' | 'year' | 'decade' | 'century' | 'millennium' | 'approx'
   label: string
   event: string
   t_s: number | null
@@ -197,9 +197,16 @@ export function formatYear(y: number): string {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th')
 
-/** When a date is, in a short uniform form: "13 Oct 1307", "1914–1918", "1960s", "14th century". */
+/** When a date is, in a short uniform form: "13 Oct 1307", "1914–1918", "1960s", "14th century",
+ * "c. 8000 BC" (from "10,000 years ago", rounded as loosely as such a figure is meant). */
 export function formatWhen(d: VideoDate): string {
   const { year_from: a, year_to: b } = d
+  if (d.precision === 'approx') {
+    const ago = Math.abs(a)
+    const step = ago >= 10000 ? 1000 : ago >= 1000 ? 100 : 10
+    const r = Math.max(step, Math.round(ago / step) * step)
+    return `c. ${a < 0 ? `${r} BC` : r}`
+  }
   if (d.precision === 'day' && d.month && d.day) return `${d.day} ${MONTHS[d.month - 1]} ${formatYear(a)}`
   if (d.precision === 'month' && d.month) return `${MONTHS[d.month - 1]} ${formatYear(a)}`
   if (d.precision === 'decade' && a > 0 && b - a === 9 && a % 10 === 0) return `${a}s`

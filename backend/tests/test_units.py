@@ -214,3 +214,26 @@ def test_timeline_bucket_size():
     assert bucket_size(1900, 2026) == 5        # 26 five-year steps
     assert bucket_size(1939, 1945) == 1
     assert bucket_size(-100000, 2026) == 1000  # coarsest even if over the limit
+
+
+def test_clean_dates_years_ago():
+    from worker.pipeline import clean_dates
+
+    source = "They arrive on earth 10,000 years ago. Founded in 13.000 BC, they say. 2,000 years ago too."
+    got = clean_dates(
+        [
+            {"label": "10,000 years ago", "year_from": 0, "year_to": 0, "month": 0, "day": 0,
+             "precision": "approx", "years_ago": 10000, "event": "They arrive on earth", "at": ""},
+            {"label": "13,000 BC", "year_from": -13000, "year_to": -13000, "month": 0, "day": 0,
+             "precision": "year", "years_ago": 0, "event": "Founded", "at": ""},
+            {"label": "50,000 years ago", "year_from": 0, "year_to": 0, "month": 0, "day": 0,
+             "precision": "approx", "years_ago": 50000, "event": "Not in the video", "at": ""},
+            {"label": "2,000 years ago", "year_from": 0, "year_to": 0, "month": 0, "day": 0,
+             "precision": "approx", "years_ago": 2000, "event": "Around year zero", "at": ""},
+            {"label": "for 2,000 years", "year_from": 0, "year_to": 0, "month": 0, "day": 0,
+             "precision": "approx", "years_ago": 2000, "event": "A duration", "at": ""},
+        ],
+        source,
+        ref_year=2024,
+    )
+    assert [(d["year_from"], d["precision"]) for d in got] == [(-7977, "approx"), (-13000, "year"), (24, "approx")]
