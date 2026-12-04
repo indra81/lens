@@ -276,7 +276,7 @@ onUnmounted(() => clearTimeout(pollTimer))
       <div v-if="translations && video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mb-2">
         <v-menu v-model="langMenu" :close-on-content-click="false">
           <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" variant="tonal" size="small" prepend-icon="mdi-translate" append-icon="mdi-menu-down">
+            <v-btn v-bind="menu" color="blue-darken-2" variant="flat" rounded="pill" prepend-icon="mdi-translate" append-icon="mdi-menu-down" class="translate-btn">
               {{ tr ? langName(tr.lang) : 'Translate' }}
             </v-btn>
           </template>
@@ -558,5 +558,6 @@ onUnmounted(() => clearTimeout(pollTimer))
 </template>
 
 <style scoped>
+.translate-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 .date-when { width: 130px; flex-shrink: 0; font-weight: 600; font-size: 0.875rem; }
 </style>
