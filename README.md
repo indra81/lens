@@ -176,6 +176,44 @@ picks up anything that was missed.
   and turn on two-factor sign-in for it (master realm → Users → admin → Required user
   actions → Configure OTP).
 
+## Email alerts
+
+When the Gemini prepaid credits run out, the worker pauses (no video fails or loses an attempt),
+emails once, checks again every 10 minutes and emails again when processing runs. Without the
+settings below it still pauses, it just doesn't email.
+
+The mail goes out through the Gmail API as a Google Workspace user, the same way
+x-download-videos sends its mail: a service account with domain-wide delegation acts as that user.
+
+1. **The key.** Reuse the x-download-videos key (already allowed to send), or create a service
+   account key and, in the Workspace admin console (Security → Access and data control → API
+   controls → Manage domain-wide delegation), add its client ID with the scope
+   `https://www.googleapis.com/auth/gmail.send`. Save the key as
+   `secrets/gmail-service-account.json` (gitignored):
+
+   ```bash
+   cp ../x-download-videos/service-account.json secrets/gmail-service-account.json
+   ```
+
+2. **`.env`**: who gets the mail, and the Workspace user it is sent as:
+
+   ```
+   ALERT_EMAIL_TO=you@example.com
+   GMAIL_SENDER=sender@your-workspace-domain
+   ```
+
+3. **Load and test.** `.env` is read when a container is created, so recreate the workers
+   (in dev mode; keep `--scale worker=N` at the number of workers you run), then send a test email:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --no-deps --force-recreate --scale worker=1 worker
+   docker compose exec worker python -m app.mailer
+   ```
+
+On the server the deploy writes the same settings from GitHub: the variables `ALERT_EMAIL_TO`
+and `GMAIL_SENDER` and the secret `GMAIL_SERVICE_ACCOUNT_JSON` (`make github-secrets` sets them
+from `.env` and the key file). Worker log lines `email sent` / `email not sent` show the result.
+
 ## Keycloak on the server
 
 Keycloak runs as its own container. nginx sends `https://<AUTH_DOMAIN>` to it. It keeps
@@ -313,7 +351,7 @@ Tests and image builds run on GitHub's runners. The deploy job runs on the serve
 self-hosted runner: it connects out to GitHub and waits for jobs, so the server needs no SSH
 access from GitHub (whose runners use thousands of changing addresses). The deploy job:
 1. checks the tag is on `main`;
-2. writes the server's `/opt/lens/.env` and `secrets/drive-service-account.json` from the
+2. writes the server's `/opt/lens/.env` and the service account keys in `secrets/` from the
    repository secrets and variables (the previous `.env` is kept as `.env.previous`);
 3. copies `docker-compose.yml` and the config files to `/opt/lens`;
 4. writes the image version to `/opt/lens/deploy.env`, pulls the images and restarts the stack.
@@ -358,7 +396,7 @@ could run code on it. It updates itself; its logs are in `/home/deploy/actions-r
 
 **3. Log in the GitHub CLI** with your personal account: `brew install gh && gh auth login`.
 
-**4. The app configuration**, copied from your `.env` and `secrets/drive-service-account.json`
+**4. The app configuration**, copied from your `.env` and the keys in `secrets/`
 (use a separate file if production values differ, e.g. `make github-secrets ENV_FILE=.env.production`):
 
 ```bash
@@ -370,10 +408,8 @@ make github-secrets
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
 | Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
-`ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional: with them the
-worker emails when the Gemini credits run out (processing pauses instead of failing videos) and
-again when it runs. The key needs domain-wide delegation for the `gmail.send` scope, like the
-x-download-videos key. Test with `docker compose exec worker python -m app.mailer`.
+`ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
+[Email alerts](#email-alerts).
 
 The database passwords only take effect when the database is first created; changing them
 later also needs an `ALTER USER` in Postgres.
