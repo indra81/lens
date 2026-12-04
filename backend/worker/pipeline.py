@@ -26,7 +26,7 @@ from app import embeddings
 from app import drive
 from app.config import settings
 from app.db import engine
-from app.services import clean_tag_name, get_or_create_tag, slugify
+from app.services import clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
 from worker import gemini
 
 log = logging.getLogger("worker.pipeline")
@@ -768,7 +768,9 @@ def summarize_and_tag(ctx: Context) -> None:
 
     with engine.begin() as db:
         db.execute(text("UPDATE videos SET summary = :s, updated_at = now() WHERE id = :id"), {"s": summary, "id": ctx.id})
-        db.execute(text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai'"), {"id": ctx.id})
+        old_tags = db.execute(
+            text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai' RETURNING tag_id"), {"id": ctx.id}
+        ).scalars().all()
         seen: set[int] = set()
         for tag in result.get("tags", [])[:12]:
             name = clean_tag_name(tag.get("name") or "")[:80]
@@ -787,7 +789,9 @@ def summarize_and_tag(ctx: Context) -> None:
                 ),
                 {"v": ctx.id, "t": tag_id, "at": parse_ts(tag.get("at"))},
             )
-    log.info("summary: %d chars, %d tags", len(summary or ""), len(seen))
+        # Tags of the previous analysis that no video uses any more.
+        dropped = delete_unused_tags(db, set(old_tags) - seen)
+    log.info("summary: %d chars, %d tags (%d unused old tags deleted)", len(summary or ""), len(seen), dropped)
 
 
 def embed(ctx: Context) -> None:

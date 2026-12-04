@@ -16,6 +16,13 @@ const tab = ref<'all' | 'duplicates'>(route.query.tab === 'duplicates' && me.isA
 const q = ref((route.query.q as string) || '')
 const kind = ref<string | null>(null)
 const sort = ref<'used' | 'name'>('used')
+// Most tags name something only one video mentions. They'd bury the shared ones, so they're
+// hidden unless asked for; a search always looks through every tag.
+const showSingles = ref(false)
+const shared = computed(() => tags.value.filter((t) => t.video_count > 1))
+const singles = computed(() => tags.value.length - shared.value.length)
+const searching = computed(() => !!q.value.trim())
+const base = computed(() => (showSingles.value || searching.value ? tags.value : shared.value))
 
 const KINDS: Record<string, { label: string; icon: string; color: string }> = {
   topic: { label: 'Topics', icon: 'mdi-lightbulb-outline', color: 'primary' },
@@ -28,13 +35,13 @@ const KINDS: Record<string, { label: string; icon: string; color: string }> = {
 }
 const kindCounts = computed(() => {
   const c: Record<string, number> = {}
-  for (const t of tags.value) c[t.kind] = (c[t.kind] ?? 0) + 1
+  for (const t of base.value) c[t.kind] = (c[t.kind] ?? 0) + 1
   return c
 })
 
 const shown = computed(() => {
   const needle = q.value.trim().toLowerCase()
-  const list = tags.value.filter(
+  const list = base.value.filter(
     (t) => (!kind.value || t.kind === kind.value) && (!needle || t.name.toLowerCase().includes(needle)),
   )
   if (sort.value === 'name') list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
@@ -43,7 +50,7 @@ const shown = computed(() => {
 
 const PAGE = 120
 const pageSize = ref(PAGE)
-watch([q, kind, sort], () => (pageSize.value = PAGE))
+watch([q, kind, sort, showSingles], () => (pageSize.value = PAGE))
 watch([q, tab], () =>
   router.replace({ query: { ...(q.value.trim() ? { q: q.value.trim() } : {}), ...(tab.value === 'duplicates' ? { tab: 'duplicates' } : {}) } }),
 )
@@ -136,7 +143,11 @@ onMounted(() => {
 <template>
   <h1 class="page-title mb-2">Tags</h1>
   <p class="text-body-1 text-medium-emphasis mb-4">
-    Every tag in the library<template v-if="tags.length">: {{ tags.length }} tags</template>. Click one to see its videos.
+    <template v-if="tags.length">
+      {{ shared.length.toLocaleString() }} tags shared by two or more videos, and
+      {{ singles.toLocaleString() }} that only one video has.
+    </template>
+    Click a tag to see its videos.
   </p>
 
   <v-tabs v-if="me.isAdmin" v-model="tab" color="primary" class="mb-4">
@@ -169,8 +180,20 @@ onMounted(() => {
         <v-btn value="used" size="small">Most used</v-btn>
         <v-btn value="name" size="small">A–Z</v-btn>
       </v-btn-toggle>
+      <v-switch
+        v-model="showSingles"
+        :disabled="searching"
+        :label="`Also tags only one video has (${singles.toLocaleString()})`"
+        color="primary"
+        density="compact"
+        hide-details
+        inset
+        class="flex-grow-0"
+      />
       <v-spacer />
-      <span v-if="!loading" class="text-body-2 text-medium-emphasis">{{ shown.length }} shown</span>
+      <span v-if="!loading" class="text-body-2 text-medium-emphasis">
+        {{ shown.length.toLocaleString() }} shown<template v-if="searching && !showSingles"> (searching all tags)</template>
+      </span>
     </div>
     <v-chip-group v-model="kind" selected-class="text-primary" class="mb-4">
       <v-chip v-for="(k, key) in KINDS" :key="key" :value="key" :prepend-icon="k.icon" filter variant="outlined" size="small">

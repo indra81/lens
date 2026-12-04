@@ -189,3 +189,21 @@ def get_or_create_tag(db: Connection, name: str, kind: str = "topic") -> dict:
             {"slug": slug, "name": name, "kind": kind},
         ).mappings().one()
     )
+
+
+def delete_unused_tags(db: Connection, tag_ids=None) -> int:
+    """Deletes tags no video has any more (left behind when a re-analysis replaces a video's
+    tags), only among tag_ids when given. Tags an admin merged into or marked as different
+    are kept, so those decisions stay. Returns how many were deleted."""
+    return db.execute(
+        text(
+            """
+            DELETE FROM tags t
+            WHERE (CAST(:ids AS bigint[]) IS NULL OR t.id = ANY(CAST(:ids AS bigint[])))
+              AND NOT EXISTS (SELECT 1 FROM video_tags vt WHERE vt.tag_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM tag_aliases a WHERE a.tag_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM tag_distinct d WHERE t.id IN (d.tag_a, d.tag_b))
+            """
+        ),
+        {"ids": list(tag_ids) if tag_ids is not None else None},
+    ).rowcount
