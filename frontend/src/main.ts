@@ -26,7 +26,8 @@ const router = createRouter({
     { path: '/search', component: SearchView },
     { path: '/connections', component: ConnectionsView },
     { path: '/music', component: MusicView },
-    { path: '/tags', component: TagsView },
+    { path: '/topics', component: TagsView },
+    { path: '/tags', redirect: '/topics' },  // old address
     { path: '/timeline', component: TimelineView, meta: { ownQuery: true } },
     { path: '/status', component: StatusView },
   ],

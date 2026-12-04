@@ -19,7 +19,7 @@ const route = useRoute()
 const router = useRouter()
 
 const KINDS: Record<string, { label: string; color: string }> = {
-  topic: { label: 'Topics', color: '#42a5f6' },
+  topic: { label: 'Subjects', color: '#42a5f6' },
   person: { label: 'People', color: '#ab47bc' },
   place: { label: 'Places', color: '#26a69a' },
   landmark: { label: 'Landmarks', color: '#ff7043' },
@@ -365,8 +365,8 @@ onBeforeUnmount(() => {
 <template>
   <h1 class="page-title mb-2">Connections</h1>
   <p class="text-body-1 text-medium-emphasis mb-6" style="max-width: 760px">
-    Tags that appear on the same videos are linked; the more videos they share, the thicker the line.
-    Click a tag to see what it connects to and which videos have it.
+    Topics that appear on the same videos are linked; the more videos they share, the thicker the line.
+    Click a topic to see what it connects to and which videos have it.
   </p>
 
   <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
       item-title="name"
       item-value="id"
       :model-value="selectedId"
-      placeholder="Find a tag"
+      placeholder="Find a topic"
       prepend-inner-icon="mdi-magnify"
       density="compact"
       hide-details
@@ -388,15 +388,15 @@ onBeforeUnmount(() => {
     />
     <v-select
       v-model="tagLimit"
-      :items="TAG_LIMITS.map((n) => ({ title: `${n} most used tags`, value: n }))"
+      :items="TAG_LIMITS.map((n) => ({ title: `${n} most used topics`, value: n }))"
       density="compact"
       hide-details
       max-width="210"
     />
-    <v-switch v-model="hideSingles" label="Only tags on 2+ videos" color="primary" density="compact" hide-details inset />
+    <v-switch v-model="hideSingles" label="Only topics on 2+ videos" color="primary" density="compact" hide-details inset />
     <v-spacer />
     <span v-if="data" class="text-body-2 text-medium-emphasis" :title="hiddenLinks ? `${hiddenLinks} weaker links not drawn` : ''">
-      {{ nodes.length }} tags · {{ links.length }} strongest links · {{ data.tagged_videos }} videos
+      {{ nodes.length }} topics · {{ links.length }} strongest links · {{ data.tagged_videos }} videos
     </span>
   </div>
 
@@ -420,14 +420,14 @@ onBeforeUnmount(() => {
         <div ref="box" class="graph-box">
           <v-progress-linear v-if="loading" indeterminate color="primary" absolute />
           <p v-if="!loading && data && !nodes.length" class="pa-6 text-medium-emphasis">
-            No tags to show yet. They appear as videos are analysed.
+            No topics to show yet. They appear as videos are analysed.
           </p>
           <svg
             class="graph"
             :width="size.w"
             :height="size.h"
             role="img"
-            aria-label="Network of tags"
+            aria-label="Network of topics"
             @pointerdown="startPan"
             @pointermove="onMove"
             @pointerup="onUp"
@@ -506,7 +506,7 @@ onBeforeUnmount(() => {
           <h2 class="text-h6 content-title mb-1">{{ selected.name }}</h2>
           <p class="text-body-2 text-medium-emphasis mb-4">
             On {{ selected.video_count }} {{ selected.video_count === 1 ? 'video' : 'videos' }},
-            linked to {{ neighbours.length }} {{ neighbours.length === 1 ? 'tag' : 'tags' }}
+            linked to {{ neighbours.length }} {{ neighbours.length === 1 ? 'topic' : 'topics' }}
           </p>
 
           <template v-if="neighbours.length">

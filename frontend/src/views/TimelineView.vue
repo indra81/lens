@@ -175,7 +175,7 @@ onMounted(() => {
       :items="tags"
       item-title="name"
       item-value="slug"
-      label="Only videos with tag"
+      label="Only videos with topic"
       prepend-inner-icon="mdi-tag-outline"
       density="compact"
       hide-details

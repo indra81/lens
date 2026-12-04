@@ -25,7 +25,7 @@ const searching = computed(() => !!q.value.trim())
 const base = computed(() => (showSingles.value || searching.value ? tags.value : shared.value))
 
 const KINDS: Record<string, { label: string; icon: string; color: string }> = {
-  topic: { label: 'Topics', icon: 'mdi-lightbulb-outline', color: 'primary' },
+  topic: { label: 'Subjects', icon: 'mdi-lightbulb-outline', color: 'primary' },
   person: { label: 'People', icon: 'mdi-account-outline', color: 'deep-purple' },
   place: { label: 'Places', icon: 'mdi-map-marker-outline', color: 'teal' },
   landmark: { label: 'Landmarks', icon: 'mdi-bank', color: 'brown' },
@@ -142,17 +142,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <h1 class="page-title mb-2">Tags</h1>
+  <h1 class="page-title mb-2">Topics</h1>
   <p class="text-body-1 text-medium-emphasis mb-4">
     <template v-if="tags.length">
-      {{ shared.length.toLocaleString() }} tags shared by two or more videos, and
+      {{ shared.length.toLocaleString() }} topics shared by two or more videos, and
       {{ singles.toLocaleString() }} that only one video has.
     </template>
-    Click a tag to see its videos.
+    Click a topic to see its videos.
   </p>
 
   <v-tabs v-if="me.isAdmin" v-model="tab" color="primary" class="mb-4">
-    <v-tab value="all">All tags</v-tab>
+    <v-tab value="all">All topics</v-tab>
     <v-tab value="duplicates">
       Possible duplicates
       <v-chip v-if="duplicates.length" size="x-small" class="ml-2" variant="tonal">{{ duplicates.length }}</v-chip>
@@ -169,7 +169,7 @@ onMounted(() => {
     <div class="d-flex flex-wrap align-center ga-3 mb-3">
       <v-text-field
         v-model="q"
-        placeholder="Find a tag"
+        placeholder="Find a topic"
         prepend-inner-icon="mdi-magnify"
         density="compact"
         hide-details
@@ -184,7 +184,7 @@ onMounted(() => {
       <v-switch
         v-model="showSingles"
         :disabled="searching"
-        :label="`Also tags only one video has (${singles.toLocaleString()})`"
+        :label="`Also topics only one video has (${singles.toLocaleString()})`"
         color="primary"
         density="compact"
         hide-details
@@ -193,7 +193,7 @@ onMounted(() => {
       />
       <v-spacer />
       <span v-if="!loading" class="text-body-2 text-medium-emphasis">
-        {{ shown.length.toLocaleString() }} shown<template v-if="searching && !showSingles"> (searching all tags)</template>
+        {{ shown.length.toLocaleString() }} shown<template v-if="searching && !showSingles"> (searching all topics)</template>
       </span>
     </div>
     <v-chip-group v-model="kind" selected-class="text-primary" class="mb-4">
@@ -203,7 +203,7 @@ onMounted(() => {
     </v-chip-group>
 
     <v-skeleton-loader v-if="loading" type="list-item@8" />
-    <v-alert v-else-if="!shown.length" type="info" variant="tonal">No tag matches.</v-alert>
+    <v-alert v-else-if="!shown.length" type="info" variant="tonal">No topic matches.</v-alert>
     <v-card v-else variant="flat" border>
       <v-list density="compact" class="py-0">
         <template v-for="(t, i) in shown.slice(0, pageSize)" :key="t.id">
@@ -222,7 +222,7 @@ onMounted(() => {
                 icon="mdi-call-merge"
                 size="small"
                 variant="text"
-                title="Merge into another tag"
+                title="Merge into another topic"
                 class="ml-1"
                 @click.prevent.stop="openMerge(t)"
               />
@@ -239,8 +239,8 @@ onMounted(() => {
   <!-- ---- Possible duplicates (admins) ---- -->
   <template v-else>
     <p class="text-body-2 text-medium-emphasis mb-4">
-      Tags that look alike: similar spelling, singular and plural, or only “The” apart. Keep one and the other's
-      videos move over; later videos tagged with the old name get the kept tag. Names that only look alike (two
+      Topics that look alike: similar spelling, singular and plural, or only “The” apart. Keep one and the other's
+      videos move over; later videos given the old name get the kept topic. Names that only look alike (two
       different people, World War I and II) can be marked as different.
     </p>
     <v-skeleton-loader v-if="dupLoading" type="list-item-two-line@6" />
@@ -269,8 +269,8 @@ onMounted(() => {
       <v-card-title class="pt-4">Merge “{{ mergeFrom.name }}”</v-card-title>
       <v-card-text>
         <p class="text-body-2 mb-4">
-          Its {{ mergeFrom.video_count }} {{ mergeFrom.video_count === 1 ? 'video gets' : 'videos get' }} the tag you choose,
-          and “{{ mergeFrom.name }}” is removed. Videos tagged “{{ mergeFrom.name }}” later get the chosen tag too.
+          Its {{ mergeFrom.video_count }} {{ mergeFrom.video_count === 1 ? 'video gets' : 'videos get' }} the topic you choose,
+          and “{{ mergeFrom.name }}” is removed. Videos given “{{ mergeFrom.name }}” later get the chosen topic too.
         </p>
         <div v-if="suggestions.length" class="mb-3">
           <div class="text-caption text-medium-emphasis mb-1">Look-alikes</div>
@@ -291,7 +291,7 @@ onMounted(() => {
           :items="mergeChoices"
           item-title="name"
           return-object
-          label="Keep this tag"
+          label="Keep this topic"
           density="comfortable"
           hide-details
           auto-select-first

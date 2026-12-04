@@ -365,7 +365,7 @@ onUnmounted(() => clearTimeout(pollTimer))
         </v-chip>
         <v-text-field
           v-model="newTag"
-          placeholder="Add a tag"
+          placeholder="Add a topic"
           maxlength="80"
           prepend-inner-icon="mdi-tag-plus-outline"
           density="compact"
