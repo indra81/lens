@@ -1,0 +1,150 @@
+"""Translating a video's text with Gemini, on request, saved for everyone after.
+
+What is translated: the title, the summary, every transcript line (from the words as
+spoken, so nothing is lost going through English), the events in "Dates mentioned" and the
+names of the key visuals. Text on screen is left alone: the screenshots show it anyway.
+
+The work runs in the api process after the request returns (FastAPI background task);
+the page polls until it is done. Long transcripts go in parts, so the page can show progress.
+"""
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import bindparam
+
+from app.db import engine
+from worker import gemini  # the worker's Gemini client; same image
+
+log = logging.getLogger("app.translate")
+
+# Languages offered on the video page. Gemini handles many more; add a code and a name here.
+LANGUAGES = {
+    "nl": "Dutch",
+    "pap": "Papiamento (Aruban spelling)",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "he": "Hebrew",
+    "hi": "Hindi",
+    "zh": "Chinese (simplified)",
+    "ja": "Japanese",
+    "en": "English",
+}
+PART_CHARS = 6000   # characters of source text per Gemini call
+PART_ITEMS = 150    # and at most this many lines
+STALE_AFTER = timedelta(minutes=20)  # a "working" row this old was cut off (api restart); may start again
+
+SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+          "required": ["items"]}
+
+
+def system_prompt(lang: str) -> str:
+    return (
+        f"Translate each item of the numbered list into {LANGUAGES[lang]}. The items are, in order, "
+        "lines of one video (title, summary, transcript lines, short notes), so keep the meaning in context. "
+        "Return exactly one translated item per input item, in the same order, without the numbers. "
+        "Keep names of people, places and books recognisable; keep numbers and dates as they are. "
+        "Do not add, explain or leave out anything. An item already in the target language stays as it is."
+    )
+
+
+def is_stale(status: str, updated_at: datetime) -> bool:
+    return status == "working" and datetime.now(timezone.utc) - updated_at > STALE_AFTER
+
+
+def split_parts(items: list[str]) -> list[list[int]]:
+    """Groups item indexes into parts of at most PART_CHARS characters / PART_ITEMS items."""
+    parts: list[list[int]] = []
+    size = 0
+    for i, item in enumerate(items):
+        if not parts or size + len(item) > PART_CHARS or len(parts[-1]) >= PART_ITEMS:
+            parts.append([])
+            size = 0
+        parts[-1].append(i)
+        size += len(item)
+    return parts
+
+
+def _translate_part(items: list[str], lang: str, usage: gemini.Usage) -> list[str]:
+    listing = "\n".join(f"{n}. {s}" for n, s in enumerate(items, 1))
+    for _attempt in range(2):
+        out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang),
+                                   max_output_tokens=32768)["items"]
+        if len(out) == len(items):
+            return [o.strip() for o in out]
+        log.warning("translation gave %d items for %d, asking again", len(out), len(items))
+    if len(items) > 1:  # still off: halve the part, so one line can't spoil a hundred
+        mid = len(items) // 2
+        return _translate_part(items[:mid], lang, usage) + _translate_part(items[mid:], lang, usage)
+    return items  # one line Gemini won't translate: keep the original
+
+
+def _source(db, video_id: str) -> dict:
+    v = db.execute(text("SELECT title, summary FROM videos WHERE id = :id"), {"id": video_id}).one()
+    segs = db.execute(text("SELECT text, language FROM transcript_segments WHERE video_id = :id ORDER BY start_s"),
+                      {"id": video_id}).all()
+    dates = db.execute(text("SELECT id, event FROM video_dates WHERE video_id = :id ORDER BY id"),
+                       {"id": video_id}).all()
+    visuals = db.execute(text("SELECT id, subject FROM frames WHERE video_id = :id AND subject IS NOT NULL"
+                              " ORDER BY t_s"), {"id": video_id}).all()
+    return {"title": v.title or "", "summary": v.summary or "", "segments": segs, "dates": dates, "visuals": visuals}
+
+
+def run(video_id: str, lang: str) -> None:
+    """Background task: translates the video and stores the result. Never raises."""
+    usage = gemini.Usage()
+    try:
+        with engine.connect() as db:
+            src = _source(db, video_id)
+        # One flat list: title, summary, transcript lines, date events, visual names.
+        items = [src["title"], src["summary"]] + [s.text or "" for s in src["segments"]] \
+            + [d.event or "" for d in src["dates"]] + [f.subject for f in src["visuals"]]
+        out = list(items)
+        todo = [i for i, s in enumerate(items) if s.strip()
+                and not (2 <= i < 2 + len(src["segments"]) and src["segments"][i - 2].language == lang)]
+        parts = split_parts([items[i] for i in todo])
+        _progress(video_id, lang, 0, len(parts))
+        for n, part in enumerate(parts, 1):
+            idx = [todo[k] for k in part]
+            for i, t in zip(idx, _translate_part([items[i] for i in idx], lang, usage)):
+                out[i] = t
+            _progress(video_id, lang, n, len(parts))
+        ns = len(src["segments"])
+        nd = len(src["dates"])
+        content = {
+            "title": out[0],
+            "summary": out[1],
+            "segments": out[2:2 + ns],
+            "dates": {str(d.id): out[2 + ns + k] for k, d in enumerate(src["dates"])},
+            "visuals": {str(f.id): out[2 + ns + nd + k] for k, f in enumerate(src["visuals"])},
+        }
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE video_translations SET status = 'done', content = :c, error = NULL, cost_usd = :cost,"
+                     " updated_at = now() WHERE video_id = :id AND lang = :lang")
+                .bindparams(bindparam("c", type_=JSONB)),
+                {"c": content, "cost": usage.cost_usd, "id": video_id, "lang": lang},
+            )
+        log.info("translated %s into %s: %s", video_id, lang, usage)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("translating %s into %s failed", video_id, lang)
+        message = ("Translation is not available right now (Gemini credits used up). Try again later."
+                   if isinstance(exc, gemini.GeminiOutOfCredits) else f"Translation failed: {exc}")
+        with engine.begin() as db:
+            db.execute(text("UPDATE video_translations SET status = 'failed', error = :e, cost_usd = :cost,"
+                            " updated_at = now() WHERE video_id = :id AND lang = :lang"),
+                       {"e": message[:500], "cost": usage.cost_usd, "id": video_id, "lang": lang})
+
+
+def _progress(video_id: str, lang: str, done: int, total: int) -> None:
+    with engine.begin() as db:
+        db.execute(text("UPDATE video_translations SET parts_done = :d, parts_total = :t, updated_at = now()"
+                        " WHERE video_id = :id AND lang = :lang"),
+                   {"d": done, "t": total, "id": video_id, "lang": lang})

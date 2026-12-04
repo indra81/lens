@@ -237,3 +237,15 @@ def test_clean_dates_years_ago():
         ref_year=2024,
     )
     assert [(d["year_from"], d["precision"]) for d in got] == [(-7977, "approx"), (-13000, "year"), (24, "approx")]
+
+
+def test_translate_split_parts():
+    from app import translate
+
+    items = ["a" * 4000, "b" * 3000, "c", *["x"] * 200]
+    parts = translate.split_parts(items)
+    assert parts[0] == [0]                      # the next item would pass PART_CHARS
+    assert parts[1][:2] == [1, 2]
+    assert all(len(p) <= translate.PART_ITEMS for p in parts)
+    assert sorted(i for p in parts for i in p) == list(range(len(items)))
+    assert translate.split_parts([]) == []

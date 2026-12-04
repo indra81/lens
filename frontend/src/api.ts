@@ -135,6 +135,26 @@ export interface SemanticHit {
   similarity: number
 }
 
+/** A saved (or running) translation of a video's text; segments follow the transcript order. */
+export interface Translation {
+  lang: string
+  status: 'working' | 'done' | 'failed'
+  parts_done: number
+  parts_total: number
+  error: string | null
+  content: {
+    title: string
+    summary: string
+    segments: string[]
+    dates: Record<string, string>
+    visuals: Record<string, string>
+  } | null
+}
+export interface TranslationList {
+  languages: { code: string; name: string }[]
+  saved: Record<string, Translation['status']>
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -185,6 +205,13 @@ export const api = {
     return request<Timeline>('GET', `/api/timeline?${q}`)
   },
   videoDates: (videoId: string) => request<VideoDate[]>('GET', `/api/videos/${videoId}/dates`),
+  translations: (videoId: string) => request<TranslationList>('GET', `/api/videos/${videoId}/translations`),
+  translation: (videoId: string, lang: string) =>
+    request<Translation>('GET', `/api/videos/${videoId}/translations/${lang}`),
+  translate: (videoId: string, lang: string) =>
+    request<Translation>('POST', `/api/videos/${videoId}/translations/${lang}`),
+  deleteTranslation: (videoId: string, lang: string) =>
+    request<void>('DELETE', `/api/videos/${videoId}/translations/${lang}`),
   connections: (minVideos = 1, limit = 200) =>
     request<Connections>('GET', `/api/connections?min_videos=${minVideos}&limit=${limit}`),
 }

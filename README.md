@@ -198,6 +198,20 @@ To file existing tags under a new kind without re-tagging, as for dynasties:
 `make dynasty-tags` lists the candidates (one Gemini call), and after checking the list
 `make dynasty-tags ARGS=--apply` re-files exactly those.
 
+## Translations
+
+On a video page, **Translate** offers a list of languages. The first time someone picks
+a language for a video, Gemini translates it (title, summary, transcript, dates mentioned,
+key visual names) and the result is saved in `video_translations`. Everyone after gets the
+saved copy at no cost. The page remembers the last language picked and shows it
+automatically on videos that already have it. Text on screen stays as is.
+
+- Cost: about $0.01–0.03 per video and language (a 45-minute talk into Spanish: $0.016).
+- It runs in the api container (it already has `GEMINI_API_KEY`), in parts, with progress on the page.
+- Admins see **Translate again** to replace a bad translation.
+- Add a language: one line in `LANGUAGES` in `backend/app/translate.py`.
+- When the Gemini credits are used up, the page says so; nothing is saved and it can be tried again later.
+
 ## Email alerts
 
 When the Gemini prepaid credits run out, the worker pauses (no video fails or loses an attempt),

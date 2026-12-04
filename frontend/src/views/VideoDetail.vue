@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, formatWhen, type Frame, type VideoDate, type VideoDetail } from '../api'
+import { api, formatTime, formatWhen, type Frame, type Translation, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -58,10 +58,81 @@ const activeSegment = computed(() =>
   video.value?.transcript.findIndex((s) => now.value >= s.start_s && now.value < s.end_s) ?? -1,
 )
 
+// Translation: made with Gemini when someone picks a language, then saved for everyone.
+// The last language picked is remembered and shown automatically where it is already saved.
+const PREFERRED_KEY = 'lens.translateTo'
+const translations = ref<TranslationList | null>(null)
+const tr = ref<Translation | null>(null)  // the translation being shown or made
+const trError = ref('')
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+const shown = computed(() => (tr.value?.status === 'done' ? tr.value.content : null))
+const langName = (code: string) => translations.value?.languages.find((l) => l.code === code)?.name ?? code
+const sortedLanguages = computed(() => {
+  const ls = translations.value?.languages ?? []
+  const saved = translations.value?.saved ?? {}
+  return [...ls].sort((a, b) => Number(saved[b.code] === 'done') - Number(saved[a.code] === 'done'))
+})
+const visualName = (f: Frame) => shown.value?.visuals[f.id] ?? f.subject
+const dateEvent = (d: VideoDate) => shown.value?.dates[d.id] ?? d.event
+
+async function loadTranslations() {
+  translations.value = await api.translations(props.id)
+  const preferred = localStorage.getItem(PREFERRED_KEY)
+  if (preferred && translations.value.saved[preferred] === 'done') await showTranslation(preferred, false)
+}
+
+async function showTranslation(lang: string | null, remember = true) {
+  clearTimeout(pollTimer)
+  trError.value = ''
+  if (remember) lang ? localStorage.setItem(PREFERRED_KEY, lang) : localStorage.removeItem(PREFERRED_KEY)
+  if (!lang) {
+    tr.value = null
+    return
+  }
+  try {
+    const saved = translations.value?.saved[lang]
+    tr.value = saved === 'done' || saved === 'working'
+      ? await api.translation(props.id, lang)
+      : await api.translate(props.id, lang)  // starts it (or joins one already running)
+    followTranslation()
+  } catch (e) {
+    trError.value = String(e)
+    tr.value = null
+  }
+}
+
+function followTranslation() {
+  const t = tr.value
+  if (!t) return
+  if (translations.value) translations.value.saved[t.lang] = t.status
+  if (t.status === 'failed') trError.value = t.error ?? 'Translation failed'
+  if (t.status !== 'working') return
+  pollTimer = setTimeout(async () => {
+    try {
+      const next = await api.translation(props.id, t.lang)
+      if (tr.value?.lang === t.lang) {
+        tr.value = next
+        followTranslation()
+      }
+    } catch (e) {
+      trError.value = String(e)
+    }
+  }, 2500)
+}
+
+async function redoTranslation() {
+  if (!tr.value) return
+  const lang = tr.value.lang
+  await api.deleteTranslation(props.id, lang)
+  if (translations.value) delete translations.value.saved[lang]
+  await showTranslation(lang)
+}
+
 async function load() {
   try {
     const [v, s] = await Promise.all([api.video(props.id), api.streamUrl(props.id)])
     api.videoDates(props.id).then((d) => (dates.value = d)).catch(() => {})
+    loadTranslations().catch(() => {})
     video.value = v
     streamUrl.value = s.url
     const t = Number(route.query.t)
@@ -124,6 +195,7 @@ async function deleteNote(id: number) {
 }
 
 onMounted(load)
+onUnmounted(() => clearTimeout(pollTimer))
 </script>
 
 <template>
@@ -174,11 +246,50 @@ onMounted(load)
         </v-btn>
       </v-sheet>
 
-      <h1 class="text-h5 content-title mt-4 mb-1">{{ video.title || 'Untitled' }}</h1>
+      <h1 class="text-h5 content-title mt-4 mb-1" dir="auto">{{ shown?.title || video.title || 'Untitled' }}</h1>
       <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
         Analysis: {{ video.status }}
       </v-chip>
-      <p v-if="video.summary" class="text-body-1 mb-3">{{ video.summary }}</p>
+      <!-- Translate: pick a language; made once with Gemini, then saved for everyone -->
+      <div v-if="translations && video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mb-2">
+        <v-menu>
+          <template #activator="{ props: menu }">
+            <v-btn v-bind="menu" variant="tonal" size="small" prepend-icon="mdi-translate" append-icon="mdi-menu-down">
+              {{ tr ? langName(tr.lang) : 'Translate' }}
+            </v-btn>
+          </template>
+          <v-list density="compact" max-height="420">
+            <v-list-item v-if="tr" prepend-icon="mdi-undo" title="Original" @click="showTranslation(null)" />
+            <v-divider v-if="tr" />
+            <v-list-item
+              v-for="l in sortedLanguages"
+              :key="l.code"
+              :title="l.name"
+              :active="tr?.lang === l.code"
+              @click="showTranslation(l.code)"
+            >
+              <template #append>
+                <span v-if="translations.saved[l.code] === 'done'" class="text-caption text-medium-emphasis ml-4">saved</span>
+              </template>
+            </v-list-item>
+          </v-list>
+        </v-menu>
+        <span v-if="tr?.status === 'working'" class="text-body-2 text-medium-emphasis">
+          <v-progress-circular indeterminate size="16" width="2" class="mr-1" />
+          Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>.
+          It's saved for everyone afterwards.
+        </span>
+        <span v-else-if="shown" class="text-caption text-medium-emphasis">
+          Machine translation (Gemini).
+          <a href="#" class="text-primary" @click.prevent="showTranslation(null)">Show original</a>
+          <template v-if="me.isAdmin"> · <a href="#" class="text-primary" @click.prevent="redoTranslation">Translate again</a></template>
+        </span>
+      </div>
+      <v-alert v-if="trError" type="warning" variant="tonal" density="compact" closable class="mb-2" @click:close="trError = ''">
+        {{ trError }}
+      </v-alert>
+
+      <p v-if="shown?.summary || video.summary" class="text-body-1 mb-3" dir="auto">{{ shown?.summary || video.summary }}</p>
 
       <!-- Tags: AI tags, member tags (removable by their author or an admin), add a tag -->
       <div class="d-flex flex-wrap align-center ga-2 mb-2">
@@ -230,7 +341,7 @@ onMounted(load)
             <v-card variant="flat" border class="h-100" @click="enlarged = f">
               <v-img :src="f.screenshot_url!" :alt="f.subject ?? ''" aspect-ratio="16/9" cover />
               <v-card-text class="pa-2">
-                <div class="text-body-2 font-weight-medium clamp-2">{{ f.subject }}</div>
+                <div class="text-body-2 font-weight-medium clamp-2" dir="auto">{{ visualName(f) }}</div>
                 <div class="d-flex align-center ga-1 mt-1 text-caption text-medium-emphasis">
                   <v-icon :icon="VISUAL_KINDS[f.subject_kind!]?.icon" size="small" />
                   {{ formatTime(f.t_s) }}
@@ -246,7 +357,7 @@ onMounted(load)
           <v-img :src="enlarged.screenshot_url!" :alt="enlarged.subject ?? ''" max-height="75vh" contain />
           <v-card-text class="d-flex flex-wrap align-center ga-2">
             <v-icon :icon="VISUAL_KINDS[enlarged.subject_kind!]?.icon" />
-            <span class="text-subtitle-1 font-weight-medium">{{ enlarged.subject }}</span>
+            <span class="text-subtitle-1 font-weight-medium" dir="auto">{{ visualName(enlarged) }}</span>
             <span class="text-medium-emphasis">{{ enlarged.description }}</span>
           </v-card-text>
           <v-card-actions>
@@ -269,7 +380,7 @@ onMounted(load)
                 <template #prepend>
                   <span class="date-when">{{ formatWhen(d) }}</span>
                 </template>
-                <v-list-item-title class="text-body-2">{{ d.event }}</v-list-item-title>
+                <v-list-item-title class="text-body-2" dir="auto">{{ dateEvent(d) }}</v-list-item-title>
                 <template #append>
                   <span v-if="d.t_s != null" class="text-caption text-medium-emphasis">{{ formatTime(d.t_s) }}</span>
                 </template>
@@ -392,8 +503,11 @@ onMounted(load)
             @click="seek(s.start_s)"
           >
             <span class="seg-time">{{ formatTime(s.start_s) }}</span>
-            <span>{{ s.text }}</span>
-            <em v-if="s.translation" class="translation">{{ s.translation }}</em>
+            <span v-if="shown" dir="auto">{{ shown.segments[i] ?? s.text }}</span>
+            <template v-else>
+              <span>{{ s.text }}</span>
+              <em v-if="s.translation" class="translation">{{ s.translation }}</em>
+            </template>
           </div>
         </div>
       </v-card>
