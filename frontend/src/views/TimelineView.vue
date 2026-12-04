@@ -224,11 +224,18 @@ onMounted(() => {
       </div>
       <div class="text-caption text-medium-emphasis mt-2">
         Each bar: {{ data.bucket_size === 1 ? 'one year' : `${data.bucket_size} years` }}.
-        <template v-if="data.older && from == null">
-          {{ data.older.toLocaleString() }} older {{ data.older === 1 ? 'date' : 'dates' }} (before {{ formatYear(data.from) }}):
-          <a href="#" @click.prevent="setRange(data.earliest!, data.to)">show</a>.
-        </template>
       </div>
+      <v-btn
+        v-if="data.older && from == null"
+        color="blue-darken-2"
+        variant="flat"
+        rounded="pill"
+        prepend-icon="mdi-history"
+        class="older-btn mt-3"
+        @click="setRange(data.earliest!, data.to)"
+      >
+        Show {{ data.older.toLocaleString() }} older {{ data.older === 1 ? 'date' : 'dates' }}, back to about {{ formatYear(Math.round(data.earliest! / 100) * 100 || -100) }}
+      </v-btn>
     </template>
   </v-card>
 
@@ -261,6 +268,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.older-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 .chart-empty { height: 180px; display: flex; align-items: center; justify-content: center; gap: 4px; }
 .chart { height: 180px; display: flex; align-items: flex-end; gap: 2px; transition: opacity 0.2s; }
 .chart.busy { opacity: 0.5; }
