@@ -715,8 +715,10 @@ Write:
   ("Aruba", "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video"
   or "news".
   kind dynasty: a dynasty, royal house or ruling family ("Habsburg", "House of Savoy", "Tudors",
-  "Ming dynasty", "Medici", "Ptolemaic dynasty"). One member of it is a person; the era it ruled
-  is a period only when named as an era ("Ming period").
+  "Ming dynasty", "Medici", "Ptolemaic dynasty"). Tag a dynasty the video discusses (not one
+  named only once in passing), also when a member is tagged as a person (Cleopatra and the
+  "Ptolemaic dynasty"). One member of it is a person; the era it ruled is a period only when
+  named as an era ("Ming period").
   at = MM:SS where it first comes up, if you can tell.
   The material ends with the library's existing tags. When one means the same thing as a tag
   you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag
@@ -848,6 +850,19 @@ def process_video(video_id) -> None:
         log.info("video %s done: %s", ctx.id, ctx.usage)
     finally:
         shutil.rmtree(ctx.work, ignore_errors=True)  # never keep the full video on disk
+
+
+def retag_video(video_id) -> None:
+    """Job kind "retag": only the summary, tags and embeddings again, from the transcript and
+    screenshots already stored. No download, no audio or frame analysis: seconds and a fraction
+    of a cent per video. For a changed tagging prompt (a new tag kind, say)."""
+    with engine.connect() as db:
+        video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
+    ctx = Context(dict(video))
+    log.info("video %s: retag", ctx.id)
+    summarize_and_tag(ctx)
+    embed(ctx)
+    log.info("video %s retagged: %s", ctx.id, ctx.usage)
 
 
 def _now():

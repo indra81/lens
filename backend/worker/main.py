@@ -19,7 +19,7 @@ from app.db import engine
 from app.sync import sync_drive
 from worker import queue
 from worker.gemini import GeminiOutOfCredits
-from worker.pipeline import process_video
+from worker.pipeline import process_video, retag_video
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("worker")
@@ -154,7 +154,10 @@ def main() -> None:
 
         log.info("job %s: video %s (attempt %s)", job["id"], job["video_id"], job["attempts"])
         try:
-            process_video(job["video_id"])
+            if job["kind"] == "retag":
+                retag_video(job["video_id"])
+            else:
+                process_video(job["video_id"])
             queue.complete(job["id"])
             log.info("job %s done", job["id"])
             _alert_resumed()

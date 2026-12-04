@@ -176,6 +176,18 @@ picks up anything that was missed.
   and turn on two-factor sign-in for it (master realm → Users → admin → Required user
   actions → Configure OTP).
 
+## Changing how videos are tagged
+
+After a change to the tagging prompt (a new tag kind, say), the tags don't need a full
+reprocess. `make retag` queues every analysed video for the summary, tags and search index again,
+from the transcripts and screenshots already stored: no downloads, about $0.005 and a few
+seconds per video, done by the running workers. A video's old tags that no video uses any more are
+deleted; merges still apply.
+
+To file existing tags under a new kind without re-tagging, as for dynasties:
+`make dynasty-tags` lists the candidates (one Gemini call), and after checking the list
+`make dynasty-tags ARGS=--apply` re-files exactly those.
+
 ## Email alerts
 
 When the Gemini prepaid credits run out, the worker pauses (no video fails or loses an attempt),

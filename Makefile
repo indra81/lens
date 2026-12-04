@@ -33,6 +33,9 @@ status: ## Processing progress: done, left, speed, current video, failures
 reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all to redo every video]
 	@docker compose exec api python -m app.cli reprocess $(ARGS)
 
+retag: ## Summary and tags again for every analysed video, from stored data (no downloads; ~$0.004 each)
+	@docker compose exec api python -m app.cli retag
+
 dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file them]
 	@docker compose exec api python -m app.cli dynasty-tags $(ARGS)
 

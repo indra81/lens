@@ -4,8 +4,12 @@
     # --folder-id defaults to DRIVE_ROOT_FOLDER_ID in .env. Safe to run again.
     docker compose exec api python -m app.cli backfill [--folder-id <DRIVE_FOLDER_ID>] [--dry-run]
 
-    # Existing tags that name a dynasty, royal house or ruling family: lists them, or with
-    # --apply files them under the kind "dynasty". One Gemini call over the tag names.
+    # Summary and tags again for every analysed video, from what is stored (after a change to
+    # the tagging prompt). Cheap: no downloads, no audio or frame analysis.
+    docker compose exec api python -m app.cli retag
+
+    # Existing tags that name a dynasty, royal house or ruling family: lists them (one Gemini
+    # call over the tag names); --apply then files exactly that list under the kind "dynasty".
     docker compose exec api python -m app.cli dynasty-tags [--apply]
 """
 
@@ -104,6 +108,16 @@ def status() -> None:
             print(f"  {title}: {(error or '')[:150]}")
 
 
+def retag() -> None:
+    """Queues every analysed video for the summary and tags again (job kind "retag")."""
+    with engine.begin() as db:
+        ids = db.execute(
+            text("SELECT id FROM videos WHERE removed_at IS NULL AND duplicate_of IS NULL AND analyzed_at IS NOT NULL")
+        ).scalars().all()
+        queued = sum(bool(enqueue(db, i, kind="retag")) for i in ids)
+    print(f"{queued} of {len(ids)} videos queued for new tags (the workers do them next)")
+
+
 def reprocess(everything: bool) -> None:
     """Queues videos for the full analysis: those without it yet, or with --all every video."""
     with engine.begin() as db:
@@ -126,7 +140,26 @@ anything else. When unsure, leave it out."""
 
 
 def dynasty_tags(apply: bool) -> None:
-    """Re-files existing tags that are dynasties. Prints the list; --apply changes the kind."""
+    """Re-files existing tags that are dynasties. Without --apply: asks Gemini, prints the list
+    and saves it. With --apply: re-files exactly that saved list (what you reviewed), so a second
+    Gemini answer can't slip in other tags."""
+    import json
+    from pathlib import Path
+
+    saved = Path(settings.work_dir) / ".dynasty-tags.json"
+    if apply:
+        if not saved.exists():
+            print("List them first: make dynasty-tags (then check the list, then ARGS=--apply)")
+            return
+        ids = json.loads(saved.read_text())
+        with engine.begin() as db:
+            names = db.execute(
+                text("UPDATE tags SET kind = 'dynasty' WHERE id = ANY(:ids) RETURNING name"), {"ids": ids}
+            ).scalars().all()
+        saved.unlink()
+        print(f"{len(names)} tags filed under Dynasties: {', '.join(names)}")
+        return
+
     from worker import gemini  # the worker's Gemini client; same image
 
     with engine.connect() as db:
@@ -150,12 +183,9 @@ def dynasty_tags(apply: bool) -> None:
     print(f"{len(found)} of {len(rows)} tags are dynasties  [{usage}]")
     if not found:
         return
-    if not apply:
-        print("Nothing changed. Run again with --apply to file them under Dynasties.")
-        return
-    with engine.begin() as db:
-        n = db.execute(text("UPDATE tags SET kind = 'dynasty' WHERE id = ANY(:ids)"), {"ids": found}).rowcount
-    print(f"{n} tags filed under Dynasties.")
+    saved.write_text(json.dumps(found))
+    print("Nothing changed yet. If the list is right: make dynasty-tags ARGS=--apply\n"
+          "(a wrong one can be changed afterwards by hand; running the list again asks Gemini again)")
 
 
 def main() -> None:
@@ -166,6 +196,7 @@ def main() -> None:
     b.add_argument("--dry-run", action="store_true")
     b.add_argument("--allow-mass-removal", action="store_true", help="remove even if many videos are gone")
     sub.add_parser("status", help="Show processing progress")
+    sub.add_parser("retag", help="Summary and tags again for every analysed video, from stored data")
     dy = sub.add_parser("dynasty-tags", help="Find existing tags that are dynasties (--apply to re-file them)")
     dy.add_argument("--apply", action="store_true")
     r = sub.add_parser("reprocess", help="Queue videos for the AI analysis")
@@ -173,6 +204,8 @@ def main() -> None:
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
     args = parser.parse_args()
+    if args.command == "retag":
+        return retag()
     if args.command == "dynasty-tags":
         return dynasty_tags(args.apply)
     if args.command == "status":
