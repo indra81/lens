@@ -115,7 +115,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.IMAGE_TAG }}
 
-      - name: Write .env and the Drive key
+      - name: Write .env and the service account keys
         env:
           # Variables: not secret
           APP_NAME: ${{ vars.APP_NAME }}
@@ -127,6 +127,8 @@ jobs:
           DRIVE_ROOT_FOLDER_ID: ${{ vars.DRIVE_ROOT_FOLDER_ID }}
           DRIVE_SYNC_MINUTES: ${{ vars.DRIVE_SYNC_MINUTES }}
           BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+          ALERT_EMAIL_TO: ${{ vars.ALERT_EMAIL_TO }}
+          GMAIL_SENDER: ${{ vars.GMAIL_SENDER }}
           # Secrets
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
           KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
@@ -137,13 +139,14 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
           DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.DRIVE_SERVICE_ACCOUNT_JSON }}
+          GMAIL_SERVICE_ACCOUNT_JSON: ${{ secrets.GMAIL_SERVICE_ACCOUNT_JSON }}
         run: |
           required="APP_DOMAIN AUTH_DOMAIN POSTGRES_USER POSTGRES_PASSWORD KEYCLOAK_DB_PASSWORD
                     KEYCLOAK_ADMIN_USER KEYCLOAK_ADMIN_PASSWORD LENS_INGEST_CLIENT_SECRET
                     URL_SIGNING_SECRET GEMINI_API_KEY"
           optional="APP_NAME GEMINI_MODEL DRIVE_ROOT_FOLDER_ID
                     DRIVE_SYNC_MINUTES GOOGLE_DRIVE_API_KEY ACOUSTID_API_KEY
-                    BACKUP_S3_BUCKET"
+                    BACKUP_S3_BUCKET ALERT_EMAIL_TO GMAIL_SENDER"
           missing=""
           for name in $required; do [ -n "${!name}" ] || missing="$missing $name"; done
           if [ -n "$missing" ]; then
@@ -162,15 +165,18 @@ jobs:
           } > "$APP_DIR/.env.new"
           mv "$APP_DIR/.env.new" "$APP_DIR/.env"
 
-          if [ -n "$DRIVE_SERVICE_ACCOUNT_JSON" ]; then
-            # The containers run as uid 10001, so the file must be readable by "others"; the
-            # folder can be entered but not listed.
+          # Service account keys. The containers run as uid 10001, so a file must be readable by
+          # "others"; the folder can be entered but not listed.
+          write_key() {  # write_key <content> <file name>
+            [ -n "$1" ] || return 0
             umask 022
             mkdir -p "$APP_DIR/secrets" && chmod 711 "$APP_DIR/secrets"
-            printf '%s\n' "$DRIVE_SERVICE_ACCOUNT_JSON" > "$APP_DIR/secrets/drive-service-account.json.new"
-            chmod 644 "$APP_DIR/secrets/drive-service-account.json.new"
-            mv "$APP_DIR/secrets/drive-service-account.json.new" "$APP_DIR/secrets/drive-service-account.json"
-          fi
+            printf '%s\n' "$1" > "$APP_DIR/secrets/$2.new"
+            chmod 644 "$APP_DIR/secrets/$2.new"
+            mv "$APP_DIR/secrets/$2.new" "$APP_DIR/secrets/$2"
+          }
+          write_key "$DRIVE_SERVICE_ACCOUNT_JSON" drive-service-account.json
+          write_key "$GMAIL_SERVICE_ACCOUNT_JSON" gmail-service-account.json
 
       - name: Copy configuration
         # Only what the containers mount; certificates stay on the server.

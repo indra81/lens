@@ -367,8 +367,13 @@ make github-secrets
 
 | Kind | Names |
 |---|---|
-| Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET` |
+| Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
+| Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
+
+`ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional: with them the
+worker emails when the Gemini credits run out (processing pauses instead of failing videos) and
+again when it runs. The key needs domain-wide delegation for the `gmail.send` scope, like the
+x-download-videos key. Test with `docker compose exec worker python -m app.mailer`.
 
 The database passwords only take effect when the database is first created; changing them
 later also needs an `ALTER USER` in Postgres.

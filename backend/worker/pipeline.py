@@ -31,6 +31,7 @@ from worker import gemini
 
 log = logging.getLogger("worker.pipeline")
 
+EMPTY_PIECE_BYTES = 6000      # an audio piece with no sound in it is ~4 KB of Ogg header
 AUDIO_CHUNK_S = 300          # audio sent to Gemini in 5-minute pieces (keeps timestamps accurate)
 FRAME_MIN_GAP_S = 2          # at most one frame per 2 s, even with fast cuts
 FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
@@ -190,12 +191,29 @@ def probe(ctx: Context) -> None:
     video_stream = next((s for s in info["streams"] if s.get("codec_type") == "video"), {})
     ctx.has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
     ctx.duration = float(info["format"].get("duration", 0) or 0)
+    # A cut-off upload still claims its full length in the header. Every later step (thumbnail
+    # position, audio pieces) needs the length that really plays: the last packet's time.
+    playable = _last_packet_time(ctx.video_path, "v:0" if video_stream else "a:0")
+    if playable is not None and playable < ctx.duration - 5:
+        log.warning("file is cut off: plays %s of the %s it claims", mmss(playable), mmss(ctx.duration))
+        ctx.duration = playable
     _set(
         ctx.id,
         duration_s=ctx.duration or None,
         width=video_stream.get("width"),
         height=video_stream.get("height"),
     )
+
+
+def _last_packet_time(path: Path, stream: str) -> float | None:
+    """Time of the stream's last packet. Reads the packet index only (no decoding): seconds."""
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time",
+         "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    )
+    times = [float(t) for t in r.stdout.split() if t.replace(".", "", 1).isdigit()]
+    return max(times) if times else None
 
 
 def thumbnail(ctx: Context) -> None:
@@ -317,8 +335,14 @@ def transcribe(ctx: Context) -> None:
     while total - offset >= 1:
         length = min(AUDIO_CHUNK_S, total - offset)
         piece = ctx.work / "piece.ogg"
+        # Re-encoded, not "-c copy": a copied Ogg cut can start with broken timestamps
+        # ("huge granule pos") that Gemini rejects as malformed. About a second per piece.
         _ffmpeg("-v", "error", "-ss", f"{offset:.2f}", "-t", f"{length:.2f}",
-                "-i", str(ctx.audio_path), "-c", "copy", str(piece))
+                "-i", str(ctx.audio_path), "-c:a", "libopus", "-b:a", "24k", str(piece))
+        if piece.stat().st_size < EMPTY_PIECE_BYTES:  # only the Ogg header: the audio ended early
+            log.warning("transcript %s-%s: no audio left, skipped", mmss(offset), mmss(offset + length))
+            offset += length
+            continue
         audio = gemini.inline(piece.read_bytes(), "audio/ogg")
         try:
             result = gemini.generate_json([audio, TRANSCRIBE_PROMPT], TRANSCRIBE_SCHEMA, ctx.usage,

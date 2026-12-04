@@ -30,6 +30,11 @@ class GeminiError(RuntimeError):
     pass
 
 
+class GeminiOutOfCredits(GeminiError):
+    """The Gemini project ran out of prepaid credits (HTTP 402). Not the video's fault:
+    the worker pauses until credits are added instead of failing every video in the queue."""
+
+
 class GeminiRefused(GeminiError):
     """Gemini declined to answer (copyrighted text such as lyrics, or a safety filter).
     Asking the same thing again won't help, so the caller decides what to skip."""
@@ -120,6 +125,8 @@ def generate_json(
             log.warning("Gemini %s (attempt %d), retrying: %s", r.status_code, attempt, _message(r)[:300])
             _wait(attempt, r)
             continue
+        if r.status_code == 402:
+            raise GeminiOutOfCredits(f"Gemini 402: {_message(r)}")
         if r.status_code != 200:
             raise GeminiError(f"Gemini {r.status_code}: {_message(r)}")
 
@@ -134,7 +141,7 @@ def generate_json(
             raise GeminiRefused(f"Gemini declined ({cand['finishReason']})")
         text_ = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
         try:
-            return json.loads(text_)
+            return _strip_nul(json.loads(text_))
         except json.JSONDecodeError as exc:
             finish = cand.get("finishReason")
             if attempt < MAX_ATTEMPTS and finish != "MAX_TOKENS":
@@ -142,6 +149,17 @@ def generate_json(
                 continue
             raise GeminiError(f"Gemini answer was not valid JSON (finish reason {finish})") from exc
     raise GeminiError("Gemini failed after retries")
+
+
+def _strip_nul(value):
+    """Gemini sometimes puts NUL characters (\\u0000) in OCR text; PostgreSQL text can't store them."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_strip_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _strip_nul(v) for k, v in value.items()}
+    return value
 
 
 def _wait(attempt: int, r: httpx.Response | None) -> float:

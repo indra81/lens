@@ -19,7 +19,7 @@ SECRETS="POSTGRES_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD LENS_ING
          URL_SIGNING_SECRET GOOGLE_DRIVE_API_KEY GEMINI_API_KEY ACOUSTID_API_KEY"
 VARIABLES="APP_NAME APP_DOMAIN AUTH_DOMAIN POSTGRES_USER KEYCLOAK_ADMIN_USER GEMINI_MODEL
            DRIVE_ROOT_FOLDER_ID DRIVE_SYNC_MINUTES
-           BACKUP_S3_BUCKET"
+           BACKUP_S3_BUCKET ALERT_EMAIL_TO GMAIL_SENDER"
 
 cd "$(dirname "$0")/.."
 [ -f "$ENV_FILE" ] || { echo "No $ENV_FILE" >&2; exit 1; }
@@ -55,5 +55,8 @@ for name in $VARIABLES; do
 done
 if [ -f "$KEY_FILE" ]; then
   gh secret set DRIVE_SERVICE_ACCOUNT_JSON < "$KEY_FILE" && echo "  secret   DRIVE_SERVICE_ACCOUNT_JSON"
+fi
+if [ -f secrets/gmail-service-account.json ]; then
+  gh secret set GMAIL_SERVICE_ACCOUNT_JSON < secrets/gmail-service-account.json && echo "  secret   GMAIL_SERVICE_ACCOUNT_JSON"
 fi
 echo "Done."

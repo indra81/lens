@@ -163,3 +163,10 @@ def test_online_check(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", second_works)
     assert main.online(("a.example", "b.example")) is True
     assert tried == ["a.example", "b.example"]
+
+
+def test_strip_nul():
+    from worker.gemini import _strip_nul
+
+    assert _strip_nul({"a": "x\x00y", "b": [{"c": "\x00"}], "n": 3, "z": None}) == {
+        "a": "xy", "b": [{"c": ""}], "n": 3, "z": None}

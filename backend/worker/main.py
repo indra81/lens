@@ -8,15 +8,17 @@ import os
 import signal
 import socket
 import time
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.config import settings
-from app import drive
+from app import drive, mailer
 from app.db import engine
 from app.sync import sync_drive
 from worker import queue
+from worker.gemini import GeminiOutOfCredits
 from worker.pipeline import process_video
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,6 +26,11 @@ log = logging.getLogger("worker")
 
 IDLE_SLEEP_S = 10
 OFFLINE_SLEEP_S = 30
+NO_CREDITS_SLEEP_S = 600
+# Shared by all workers (same volume): exists while the credits are used up, so only one
+# email goes out per outage, plus one when processing works again.
+NO_CREDITS_FLAG = Path(settings.work_dir) / ".gemini-credits-used-up"
+NO_CREDITS_REMIND_S = 24 * 3600
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 # Every job needs these: Drive for the video, Gemini for the analysis.
 ONLINE_CHECK_HOSTS = ("www.googleapis.com", "generativelanguage.googleapis.com")
@@ -73,6 +80,45 @@ def _wait_until_online() -> None:
         log.info("back online")
 
 
+def _alert_no_credits(error: str) -> None:
+    """Emails once per outage (again after a day if it lasts). The flag file is created
+    atomically, so with several workers hitting the same 402 only one of them sends."""
+    try:
+        if NO_CREDITS_FLAG.exists() and time.time() - NO_CREDITS_FLAG.stat().st_mtime > NO_CREDITS_REMIND_S:
+            NO_CREDITS_FLAG.unlink(missing_ok=True)
+        fd = os.open(NO_CREDITS_FLAG, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+    except FileExistsError:
+        return
+    except OSError as exc:
+        log.warning("credits flag: %s", exc)
+    mailer.send_email(
+        "Gemini credits used up: video processing paused",
+        "The Gemini API answered: " + error + "\n\n"
+        "Video processing is paused; no videos fail meanwhile. Add credits at "
+        "https://aistudio.google.com (Billing). The workers check again every "
+        f"{NO_CREDITS_SLEEP_S // 60} minutes and continue on their own.\n",
+    )
+
+
+def _alert_resumed() -> None:
+    """After a job succeeds: if processing had stopped for lack of credits, say it runs again."""
+    try:
+        NO_CREDITS_FLAG.unlink()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+    mailer.send_email("Video processing running again", "Gemini works again; the workers are processing videos.\n")
+
+
+def _sleep(seconds: float) -> None:
+    """Sleeps, but wakes up promptly when the worker is asked to stop."""
+    end = time.time() + seconds
+    while not _stopping and time.time() < end:
+        time.sleep(min(5, end - time.time()))
+
+
 def _stop(*_):
     global _stopping
     log.info("stopping after the current job")
@@ -111,6 +157,16 @@ def main() -> None:
             process_video(job["video_id"])
             queue.complete(job["id"])
             log.info("job %s done", job["id"])
+            _alert_resumed()
+        except GeminiOutOfCredits as exc:
+            # Every other video would fail the same way: put this one back without using up an
+            # attempt and pause. Ten minutes later the next video is tried as the check.
+            log.error("Gemini credits are used up (%s). Add credits in AI Studio; "
+                      "pausing %d minutes, then trying again", exc, NO_CREDITS_SLEEP_S // 60)
+            queue.release(job)
+            _alert_no_credits(str(exc))
+            _sleep(NO_CREDITS_SLEEP_S)
+            continue
         except Exception as exc:  # noqa: BLE001 — any failure goes back to the queue
             if not online():
                 # The network went away during the job: not the video's fault. Back in the

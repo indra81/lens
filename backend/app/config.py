@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     # Optional, free at https://acoustid.org/new-application: names the music in videos.
     acoustid_api_key: str = ""
 
+    # Email alerts (Gemini credits used up), sent with the Gmail API as GMAIL_SENDER, a Workspace
+    # user the service account may act as (domain-wide delegation, gmail.send scope).
+    alert_email_to: str = ""
+    gmail_sender: str = ""
+    gmail_service_account_file: str = "/secrets/gmail-service-account.json"
+
     media_dir: str = "/data/media"
     work_dir: str = "/data/work"
     # In production nginx serves screenshots via X-Accel-Redirect; in dev the API serves them.
