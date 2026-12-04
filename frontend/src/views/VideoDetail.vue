@@ -92,6 +92,7 @@ const visualName = (f: Frame) => shown.value?.visuals[f.id] ?? f.subject
 const dateEvent = (d: VideoDate) => shown.value?.dates[d.id] ?? d.event
 const visualNote = (f: Frame) => shown.value?.visual_notes?.[f.id] ?? f.description
 const ocrText = (f: Frame) => shown.value?.ocr?.[f.id] ?? f.ocr_text
+const tagName = (t: { id: number; name: string }) => shown.value?.tags?.[t.id] ?? t.name
 const label = (key: string, english: string) => shown.value?.labels?.[key] ?? english
 const kindLabel = (k: string) => label(k, VISUAL_KINDS[k]?.label ?? k)
 
@@ -345,8 +346,9 @@ onUnmounted(() => clearTimeout(pollTimer))
           variant="tonal"
           color="primary"
           prepend-icon="mdi-creation-outline"
+          :title="shown?.tags?.[t.id] ? t.name : undefined"
         >
-          {{ t.name }}
+          <span dir="auto">{{ tagName(t) }}</span>
         </v-chip>
         <v-chip
           v-for="t in memberTags"
@@ -359,7 +361,7 @@ onUnmounted(() => clearTimeout(pollTimer))
           :title="`Added by ${t.created_by_name}`"
           @click:close.prevent="removeTag(t.id)"
         >
-          {{ t.name }}
+          <span dir="auto">{{ tagName(t) }}</span>
         </v-chip>
         <v-text-field
           v-model="newTag"

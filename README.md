@@ -204,7 +204,7 @@ On a video page, **Translate** offers about 40 languages, with a search box. A l
 that isn't listed can be typed in there ("Yoruba", "Haitian Creole"); once translated, it is
 listed for everyone. The first time someone picks
 a language for a video, Gemini translates it (title, summary, transcript, dates mentioned,
-key visuals, text on screen and those section headings) and the result is saved in `video_translations`. Everyone after gets the
+key visuals, text on screen, tags and those section headings) and the result is saved in `video_translations`. Everyone after gets the
 saved copy at no cost. The page remembers the last language picked and shows it
 automatically on videos that already have it.
 

@@ -2,7 +2,7 @@
 
 What is translated: the title, the summary, every transcript line (from the words as
 spoken, so nothing is lost going through English), the events in "Dates mentioned", the key
-visuals (name and description), the text on screen and the headings of those sections.
+visuals (name and description), the text on screen, the video's tags and the headings of those sections.
 
 The work runs in the api process after the request returns (FastAPI background task);
 the page polls until it is done. Long transcripts go in parts, so the page can show progress.
@@ -70,7 +70,7 @@ SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {
 def system_prompt(lang_name: str) -> str:
     return (
         f"Translate each string of the JSON array into {lang_name}. The strings all belong to one video "
-        "(title, summary, transcript lines, notes, text shown on screen, page headings), so keep the meaning "
+        "(title, summary, transcript lines, notes, text shown on screen, tags, page headings), so keep the meaning "
         "in context. Return exactly one translated string per input string, in the same order, keeping line breaks. "
         "Keep names of people, places and books recognisable; keep numbers and dates as they are. "
         "Do not add, explain or leave out anything. An item already in the target language stays as it is."
@@ -117,7 +117,10 @@ def _source(db, video_id: str) -> dict:
     frames = db.execute(text("SELECT id, subject, description, has_text, ocr_text FROM frames WHERE video_id = :id"
                              " AND (subject IS NOT NULL OR (has_text AND ocr_text <> '')) ORDER BY t_s"),
                         {"id": video_id}).all()
-    return {"title": v.title or "", "summary": v.summary or "", "segments": segs, "dates": dates, "frames": frames}
+    tags = db.execute(text("SELECT t.id, t.name FROM video_tags vt JOIN tags t ON t.id = vt.tag_id"
+                           " WHERE vt.video_id = :id ORDER BY t.name"), {"id": video_id}).all()
+    return {"title": v.title or "", "summary": v.summary or "", "segments": segs, "dates": dates, "frames": frames,
+            "tags": tags}
 
 
 def run(video_id: str, lang: str) -> None:
@@ -137,6 +140,7 @@ def run(video_id: str, lang: str) -> None:
                 entries += [("visuals", str(f.id), f.subject), ("visual_notes", str(f.id), f.description or "")]
             if f.has_text and f.ocr_text:
                 entries.append(("ocr", str(f.id), f.ocr_text))
+        entries += [("tags", str(t.id), t.name) for t in src["tags"]]
         entries += [("labels", k, v) for k, v in LABELS.items()]
         items = [e[2] for e in entries]
         out = list(items)
@@ -151,7 +155,7 @@ def run(video_id: str, lang: str) -> None:
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
         content: dict = {"title": out[0], "summary": out[1], "segments": [],
-                         "dates": {}, "visuals": {}, "visual_notes": {}, "ocr": {}, "labels": {}}
+                         "dates": {}, "visuals": {}, "visual_notes": {}, "ocr": {}, "tags": {}, "labels": {}}
         for (group, key, _), t in zip(entries[2:], out[2:]):
             if group == "segments":
                 content["segments"].append(t)
