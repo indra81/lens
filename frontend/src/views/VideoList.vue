@@ -38,7 +38,7 @@ onMounted(() => load())
   <v-sheet v-if="!tag" class="hero px-6 px-md-12 py-10 py-md-14 mb-8" theme="dark">
     <v-icon icon="mdi-aperture" size="320" class="hero-mark" />
     <div class="text-overline text-primary mb-2">Video study library</div>
-    <h1 class="hero-title text-h4 text-md-h3 mb-4">Find information</h1>
+    <h1 class="hero-title text-h4 text-md-h3 mb-4">Connect dots...</h1>
     <p class="text-body-1 mb-6" style="max-width: 560px; opacity: 0.85">
       Search what is said, shown on screen or written in notes across
       {{ total ? total.toLocaleString() : 'all' }} videos.
