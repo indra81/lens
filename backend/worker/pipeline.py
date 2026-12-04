@@ -701,8 +701,19 @@ SUMMARY_SCHEMA = {
                 "required": ["name", "kind", "at"],
             },
         },
+        "dynasties": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "at": {"type": "STRING", "description": "MM:SS where it first comes up, or empty"},
+                },
+                "required": ["name", "at"],
+            },
+        },
     },
-    "required": ["summary", "tags"],
+    "required": ["summary", "tags", "dynasties"],
 }
 
 SUMMARY_PROMPT = """Below are the title, transcript and on-screen content of one video.
@@ -711,21 +722,40 @@ Write:
 - summary: 2 to 4 plain English sentences on what the video is about and what is said or shown.
   Report claims as claims ("he says…"); don't judge them.
 - tags: up to 12 tags someone would search for: people named in the video, places, landmarks,
-  organisations or events, time periods, dynasties, and the main topics. Short names in English
+  organisations or events, time periods, and the main topics. Short names in English
   ("Aruba", "Simón Bolívar", "World War II", "Climate"), no hashtags, no generic tags like "video"
   or "news".
-  kind dynasty: a dynasty, royal house or ruling family ("Habsburg", "House of Savoy", "Tudors",
-  "Ming dynasty", "Medici", "Ptolemaic dynasty"). Tag a dynasty the video discusses (not one
-  named only once in passing), also when a member is tagged as a person (Cleopatra and the
-  "Ptolemaic dynasty"). One member of it is a person; the era it ruled is a period only when
-  named as an era ("Ming period").
+  Dynasties don't go in tags; they have their own list.
+- dynasties: every dynasty, royal house or ruling family named anywhere in the transcript or on
+  screen, even once in passing ("a Merovingian necropolis" -> Merovingian dynasty, "one of the
+  Ptolemies" -> Ptolemaic dynasty), also when a member is in the tags (Cleopatra). Not a single
+  member alone, not a country or empire (Ottoman Empire), not a person who only shares the
+  name. One name per dynasty, in this form: "<Adjective> dynasty" where English uses one
+  ("Merovingian dynasty", "Ming dynasty", "Tudor dynasty"), otherwise "House of <Name>"
+  ("House of Savoy", "House of Habsburg") or "<Name> family" for non-royal ones ("Medici family",
+  "Rothschild family"). Only dynasties named in this video's material; the existing tags at
+  the end are a naming guide, never a source. Empty when there are none.
   at = MM:SS where it first comes up, if you can tell.
   The material ends with the library's existing tags. When one means the same thing as a tag
   you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag
   for the same person, place or subject: names that look alike can be different (World War I
   and World War II; two people with similar names), so give a new tag when in doubt."""
 
+MAX_TAGS = 12
+MAX_DYNASTY_TAGS = 6
 EXISTING_TAGS_IN_PROMPT = 500  # the most used ones; enough to cover the recurring subjects
+
+
+_DYNASTY_FILLER = re.compile(r"\b(dynasty|dynasties|house|of|the|family|families|royal|clan|de|von|van)\b", re.I)
+
+
+def named_in(material: str, name: str) -> bool:
+    """True when a dynasty's name really occurs in the material: a word of it (filler such as
+    "House of" or "dynasty" left out) appears, matched on its first 6 letters at a word start,
+    so "Ptolemaic dynasty" matches "the Ptolemies" and "Merovingian dynasty" "Merovingians".
+    Guards against Gemini borrowing a dynasty from the existing-tags list."""
+    words = [w for w in re.findall(r"[^\W\d_]+", _DYNASTY_FILLER.sub(" ", name)) if len(w) >= 3]
+    return any(re.search(r"\b" + re.escape(w[:6]), material, re.I) for w in words)
 
 
 def summarize_and_tag(ctx: Context) -> None:
@@ -778,13 +808,32 @@ def summarize_and_tag(ctx: Context) -> None:
             text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai' RETURNING tag_id"), {"id": ctx.id}
         ).scalars().all()
         seen: set[int] = set()
-        for tag in result.get("tags", [])[:12]:
+        counts = {"dynasty": 0, "rest": 0}
+        source = material.split("\nExisting tags:")[0]  # the video's own material, not the tag list
+        wanted = list(result.get("tags", [])) + [
+            {"name": d.get("name"), "kind": "dynasty", "at": d.get("at")} for d in result.get("dynasties", [])
+        ]
+        left_out: list[str] = []
+        skipped: set[int] = set()
+        for tag in wanted:
             name = clean_tag_name(tag.get("name") or "")[:80]
             if not slugify(name):
                 continue
             kind = tag.get("kind") if tag.get("kind") in TAG_KINDS else "topic"
+            # Up to 12 tags, plus up to MAX_DYNASTY_TAGS dynasties (listed even when named in passing).
+            group = "dynasty" if kind == "dynasty" else "rest"
+            if counts[group] >= (MAX_DYNASTY_TAGS if group == "dynasty" else MAX_TAGS):
+                continue
+            counts[group] += 1
             # Follows merges: a name an admin merged into another tag gets that tag.
-            tag_id = get_or_create_tag(db, name, kind)["id"]
+            tag = get_or_create_tag(db, name, kind)
+            tag_id = tag["id"]
+            # A dynasty (however it arrived: the dynasties list, or a tag that already exists as
+            # one) only when the video itself names it, not borrowed from the existing-tags list.
+            if tag["kind"] == "dynasty" and not named_in(source, tag["name"]) and not named_in(source, name):
+                left_out.append(name)
+                skipped.add(tag_id)
+                continue
             if tag_id in seen:
                 continue
             seen.add(tag_id)
@@ -795,8 +844,10 @@ def summarize_and_tag(ctx: Context) -> None:
                 ),
                 {"v": ctx.id, "t": tag_id, "at": parse_ts(tag.get("at"))},
             )
+        if left_out:
+            log.info("dynasties the video doesn't name, left out: %s", left_out)
         # Tags of the previous analysis that no video uses any more.
-        dropped = delete_unused_tags(db, set(old_tags) - seen)
+        dropped = delete_unused_tags(db, (set(old_tags) | skipped) - seen)
     log.info("summary: %d chars, %d tags (%d unused old tags deleted)", len(summary or ""), len(seen), dropped)
 
 

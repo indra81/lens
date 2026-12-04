@@ -170,3 +170,14 @@ def test_strip_nul():
 
     assert _strip_nul({"a": "x\x00y", "b": [{"c": "\x00"}], "n": 3, "z": None}) == {
         "a": "xy", "b": [{"c": ""}], "n": 3, "z": None}
+
+
+def test_named_in():
+    from worker.pipeline import named_in
+
+    text = "Her father was one of the Ptolemies. A Merovingian necropolis. Coming soon."
+    assert named_in(text, "Ptolemaic dynasty")
+    assert named_in(text, "Merovingian Dynasty")
+    assert not named_in(text, "House of Savoy")
+    assert not named_in(text, "Ming dynasty")  # "Coming" is not a word start
+    assert named_in("the Rothschilds can be traced", "Rothschild family")

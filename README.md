@@ -184,6 +184,11 @@ from the transcripts and screenshots already stored: no downloads, about $0.005 
 seconds per video, done by the running workers. A video's old tags that no video uses any more are
 deleted; merges still apply.
 
+Dynasties are tagged even when a video names them only in passing ("a Merovingian
+necropolis"), on top of the 12 regular tags. A dynasty is kept only when its name really occurs
+in the video's transcript, on-screen text, title or description, so none are borrowed from the
+existing-tags list; a single passing line in a long video can still be missed.
+
 To file existing tags under a new kind without re-tagging, as for dynasties:
 `make dynasty-tags` lists the candidates (one Gemini call), and after checking the list
 `make dynasty-tags ARGS=--apply` re-files exactly those.
