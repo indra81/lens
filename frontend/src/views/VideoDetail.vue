@@ -90,6 +90,10 @@ function pickLanguage(language: string) {
 }
 const visualName = (f: Frame) => shown.value?.visuals[f.id] ?? f.subject
 const dateEvent = (d: VideoDate) => shown.value?.dates[d.id] ?? d.event
+const visualNote = (f: Frame) => shown.value?.visual_notes?.[f.id] ?? f.description
+const ocrText = (f: Frame) => shown.value?.ocr?.[f.id] ?? f.ocr_text
+const label = (key: string, english: string) => shown.value?.labels?.[key] ?? english
+const kindLabel = (k: string) => label(k, VISUAL_KINDS[k]?.label ?? k)
 
 async function loadTranslations() {
   translations.value = await api.translations(props.id)
@@ -318,8 +322,7 @@ onUnmounted(() => clearTimeout(pollTimer))
         </v-menu>
         <span v-if="tr?.status === 'working'" class="text-body-2 text-medium-emphasis">
           <v-progress-circular indeterminate size="16" width="2" class="mr-1" />
-          Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>.
-          It's saved for everyone afterwards.
+          Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
         </span>
         <span v-else-if="shown" class="text-caption text-medium-emphasis">
           Machine translation (Gemini).
@@ -372,10 +375,10 @@ onUnmounted(() => clearTimeout(pollTimer))
       </div>
 
       <template v-if="keyVisuals.length">
-        <h2 class="section-title"><v-icon icon="mdi-image-search-outline" class="mr-2" />Key visuals</h2>
+        <h2 class="section-title"><v-icon icon="mdi-image-search-outline" class="mr-2" /><span dir="auto">{{ label('key_visuals', 'Key visuals') }}</span></h2>
         <v-chip-group v-if="visualKinds.length > 1" v-model="visualKind" color="primary" class="mb-2">
           <v-chip v-for="k in visualKinds" :key="k" :value="k" :prepend-icon="VISUAL_KINDS[k]?.icon" variant="tonal" size="small" filter>
-            {{ VISUAL_KINDS[k]?.label ?? k }}
+            {{ kindLabel(k) }}
           </v-chip>
         </v-chip-group>
         <v-row dense>
@@ -400,7 +403,7 @@ onUnmounted(() => clearTimeout(pollTimer))
           <v-card-text class="d-flex flex-wrap align-center ga-2">
             <v-icon :icon="VISUAL_KINDS[enlarged.subject_kind!]?.icon" />
             <span class="text-subtitle-1 font-weight-medium" dir="auto">{{ visualName(enlarged) }}</span>
-            <span class="text-medium-emphasis">{{ enlarged.description }}</span>
+            <span class="text-medium-emphasis" dir="auto">{{ visualNote(enlarged) }}</span>
           </v-card-text>
           <v-card-actions>
             <v-spacer />
@@ -413,7 +416,7 @@ onUnmounted(() => clearTimeout(pollTimer))
       </v-dialog>
 
       <template v-if="dates.length">
-        <h2 class="section-title"><v-icon icon="mdi-timeline-clock-outline" class="mr-2" />Dates mentioned</h2>
+        <h2 class="section-title"><v-icon icon="mdi-timeline-clock-outline" class="mr-2" /><span dir="auto">{{ label('dates', 'Dates mentioned') }}</span></h2>
         <v-card variant="flat" border class="mb-6">
           <v-list density="compact" class="py-0">
             <template v-for="(d, i) in dates" :key="d.id">
@@ -433,14 +436,14 @@ onUnmounted(() => clearTimeout(pollTimer))
       </template>
 
       <template v-if="screenshots.length">
-        <h2 class="section-title"><v-icon icon="mdi-text-box-outline" class="mr-2" />Text on screen</h2>
+        <h2 class="section-title"><v-icon icon="mdi-text-box-outline" class="mr-2" /><span dir="auto">{{ label('ocr', 'Text on screen') }}</span></h2>
         <v-row dense>
           <v-col v-for="f in screenshots" :key="f.id" cols="12" sm="6" md="4">
             <v-card variant="flat" border class="h-100" @click="seek(f.t_s)">
               <v-img :src="f.screenshot_url!" :alt="f.ocr_text ?? ''" aspect-ratio="16/9" cover />
               <v-card-text class="pa-2 text-body-2">
                 <v-chip size="x-small" variant="tonal" color="primary" class="mr-1">{{ formatTime(f.t_s) }}</v-chip>
-                <span class="clamp-4">{{ f.ocr_text }}</span>
+                <span class="clamp-4" dir="auto">{{ ocrText(f) }}</span>
               </v-card-text>
             </v-card>
           </v-col>
@@ -533,7 +536,7 @@ onUnmounted(() => clearTimeout(pollTimer))
     <v-col cols="12" lg="4">
       <v-card variant="flat" border class="transcript">
         <v-card-title class="d-flex align-center text-subtitle-1">
-          <v-icon icon="mdi-subtitles-outline" class="mr-2" />Transcript
+          <v-icon icon="mdi-subtitles-outline" class="mr-2" /><span dir="auto">{{ label('transcript', 'Transcript') }}</span>
         </v-card-title>
         <v-divider />
         <div class="transcript-body">

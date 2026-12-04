@@ -1,13 +1,14 @@
 """Translating a video's text with Gemini, on request, saved for everyone after.
 
 What is translated: the title, the summary, every transcript line (from the words as
-spoken, so nothing is lost going through English), the events in "Dates mentioned" and the
-names of the key visuals. Text on screen is left alone: the screenshots show it anyway.
+spoken, so nothing is lost going through English), the events in "Dates mentioned", the key
+visuals (name and description), the text on screen and the headings of those sections.
 
 The work runs in the api process after the request returns (FastAPI background task);
 the page polls until it is done. Long transcripts go in parts, so the page can show progress.
 """
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -33,6 +34,14 @@ LANGUAGES = {
     "th": "Thai", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu", "vi": "Vietnamese",
 }
 NAME_MAX = 40
+
+# Headings on the video page that belong to the translated content (key: English).
+LABELS = {
+    "key_visuals": "Key visuals", "dates": "Dates mentioned", "ocr": "Text on screen",
+    "transcript": "Transcript", "landmark": "Landmarks", "statue": "Statues", "place": "Places",
+    "artifact": "Artifacts", "artwork": "Artworks", "map": "Maps", "event": "Historical events",
+    "symbol": "Symbols & hidden motifs",
+}
 
 
 def resolve(name: str) -> tuple[str, str]:
@@ -60,9 +69,9 @@ SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {
 
 def system_prompt(lang_name: str) -> str:
     return (
-        f"Translate each item of the numbered list into {lang_name}. The items are, in order, "
-        "lines of one video (title, summary, transcript lines, short notes), so keep the meaning in context. "
-        "Return exactly one translated item per input item, in the same order, without the numbers. "
+        f"Translate each string of the JSON array into {lang_name}. The strings all belong to one video "
+        "(title, summary, transcript lines, notes, text shown on screen, page headings), so keep the meaning "
+        "in context. Return exactly one translated string per input string, in the same order, keeping line breaks. "
         "Keep names of people, places and books recognisable; keep numbers and dates as they are. "
         "Do not add, explain or leave out anything. An item already in the target language stays as it is."
     )
@@ -86,7 +95,7 @@ def split_parts(items: list[str]) -> list[list[int]]:
 
 
 def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> list[str]:
-    listing = "\n".join(f"{n}. {s}" for n, s in enumerate(items, 1))
+    listing = json.dumps(items, ensure_ascii=False)
     for _attempt in range(2):
         out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang_name),
                                    max_output_tokens=32768)["items"]
@@ -105,9 +114,10 @@ def _source(db, video_id: str) -> dict:
                       {"id": video_id}).all()
     dates = db.execute(text("SELECT id, event FROM video_dates WHERE video_id = :id ORDER BY id"),
                        {"id": video_id}).all()
-    visuals = db.execute(text("SELECT id, subject FROM frames WHERE video_id = :id AND subject IS NOT NULL"
-                              " ORDER BY t_s"), {"id": video_id}).all()
-    return {"title": v.title or "", "summary": v.summary or "", "segments": segs, "dates": dates, "visuals": visuals}
+    frames = db.execute(text("SELECT id, subject, description, has_text, ocr_text FROM frames WHERE video_id = :id"
+                             " AND (subject IS NOT NULL OR (has_text AND ocr_text <> '')) ORDER BY t_s"),
+                        {"id": video_id}).all()
+    return {"title": v.title or "", "summary": v.summary or "", "segments": segs, "dates": dates, "frames": frames}
 
 
 def run(video_id: str, lang: str) -> None:
@@ -118,12 +128,21 @@ def run(video_id: str, lang: str) -> None:
             src = _source(db, video_id)
             lang_name = db.execute(text("SELECT lang_name FROM video_translations WHERE video_id = :id AND lang = :lang"),
                                    {"id": video_id, "lang": lang}).scalar_one()
-        # One flat list: title, summary, transcript lines, date events, visual names.
-        items = [src["title"], src["summary"]] + [s.text or "" for s in src["segments"]] \
-            + [d.event or "" for d in src["dates"]] + [f.subject for f in src["visuals"]]
+        # Everything goes in one flat list of (group, key, text); the result is put back by group.
+        entries: list[tuple[str, str, str]] = [("title", "", src["title"]), ("summary", "", src["summary"])]
+        entries += [("segments", str(k), s.text or "") for k, s in enumerate(src["segments"])]
+        entries += [("dates", str(d.id), d.event or "") for d in src["dates"]]
+        for f in src["frames"]:
+            if f.subject:
+                entries += [("visuals", str(f.id), f.subject), ("visual_notes", str(f.id), f.description or "")]
+            if f.has_text and f.ocr_text:
+                entries.append(("ocr", str(f.id), f.ocr_text))
+        entries += [("labels", k, v) for k, v in LABELS.items()]
+        items = [e[2] for e in entries]
         out = list(items)
-        todo = [i for i, s in enumerate(items) if s.strip()
-                and not (2 <= i < 2 + len(src["segments"]) and src["segments"][i - 2].language == lang)]
+        spoken_in_target = {str(k) for k, s in enumerate(src["segments"]) if s.language == lang}
+        todo = [i for i, (group, key, t) in enumerate(entries)
+                if t.strip() and not (group == "segments" and key in spoken_in_target)]
         parts = split_parts([items[i] for i in todo])
         _progress(video_id, lang, 0, len(parts))
         for n, part in enumerate(parts, 1):
@@ -131,15 +150,13 @@ def run(video_id: str, lang: str) -> None:
             for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage)):
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
-        ns = len(src["segments"])
-        nd = len(src["dates"])
-        content = {
-            "title": out[0],
-            "summary": out[1],
-            "segments": out[2:2 + ns],
-            "dates": {str(d.id): out[2 + ns + k] for k, d in enumerate(src["dates"])},
-            "visuals": {str(f.id): out[2 + ns + nd + k] for k, f in enumerate(src["visuals"])},
-        }
+        content: dict = {"title": out[0], "summary": out[1], "segments": [],
+                         "dates": {}, "visuals": {}, "visual_notes": {}, "ocr": {}, "labels": {}}
+        for (group, key, _), t in zip(entries[2:], out[2:]):
+            if group == "segments":
+                content["segments"].append(t)
+            else:
+                content[group][key] = t
         with engine.begin() as db:
             db.execute(
                 text("UPDATE video_translations SET status = 'done', content = :c, error = NULL, cost_usd = :cost,"

@@ -149,6 +149,9 @@ export interface Translation {
     segments: string[]
     dates: Record<string, string>
     visuals: Record<string, string>
+    visual_notes?: Record<string, string>
+    ocr?: Record<string, string>
+    labels?: Record<string, string>  // section headings, by key (key_visuals, ocr, landmark...)
   } | null
 }
 export interface TranslationList {

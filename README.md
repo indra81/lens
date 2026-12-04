@@ -204,11 +204,11 @@ On a video page, **Translate** offers about 40 languages, with a search box. A l
 that isn't listed can be typed in there ("Yoruba", "Haitian Creole"); once translated, it is
 listed for everyone. The first time someone picks
 a language for a video, Gemini translates it (title, summary, transcript, dates mentioned,
-key visual names) and the result is saved in `video_translations`. Everyone after gets the
+key visuals, text on screen and those section headings) and the result is saved in `video_translations`. Everyone after gets the
 saved copy at no cost. The page remembers the last language picked and shows it
-automatically on videos that already have it. Text on screen stays as is.
+automatically on videos that already have it.
 
-- Cost: about $0.01–0.03 per video and language (a 45-minute talk into Spanish: $0.016).
+- Cost: about $0.01–0.04 per video and language (a 45-minute talk with 37 screens of text, into Dutch: $0.024).
 - It runs in the api container (it already has `GEMINI_API_KEY`), in parts, with progress on the page.
 - Admins see **Translate again** to replace a bad translation.
 - Add a language to the list: one line in `LANGUAGES` in `backend/app/translate.py`.
