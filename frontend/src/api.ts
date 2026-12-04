@@ -138,6 +138,7 @@ export interface SemanticHit {
 /** A saved (or running) translation of a video's text; segments follow the transcript order. */
 export interface Translation {
   lang: string
+  lang_name: string
   status: 'working' | 'done' | 'failed'
   parts_done: number
   parts_total: number
@@ -208,8 +209,9 @@ export const api = {
   translations: (videoId: string) => request<TranslationList>('GET', `/api/videos/${videoId}/translations`),
   translation: (videoId: string, lang: string) =>
     request<Translation>('GET', `/api/videos/${videoId}/translations/${lang}`),
-  translate: (videoId: string, lang: string) =>
-    request<Translation>('POST', `/api/videos/${videoId}/translations/${lang}`),
+  /** language: a listed code, or any language name a member types in */
+  translate: (videoId: string, language: string) =>
+    request<Translation>('POST', `/api/videos/${videoId}/translations`, { language }),
   deleteTranslation: (videoId: string, lang: string) =>
     request<void>('DELETE', `/api/videos/${videoId}/translations/${lang}`),
   connections: (minVideos = 1, limit = 200) =>

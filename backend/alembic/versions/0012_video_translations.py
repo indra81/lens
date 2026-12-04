@@ -16,7 +16,8 @@ def upgrade() -> None:
         """
         CREATE TABLE video_translations (
             video_id     uuid NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-            lang         text NOT NULL,            -- ISO code, one of app.translate.LANGUAGES
+            lang         text NOT NULL,            -- ISO code from app.translate.LANGUAGES, or x-<name> for others
+            lang_name    text NOT NULL,            -- the language as named to Gemini, e.g. "Tagalog"
             status       text NOT NULL DEFAULT 'working' CHECK (status IN ('working', 'done', 'failed')),
             content      jsonb,                    -- title, summary, segments, dates, visuals
             parts_done   int NOT NULL DEFAULT 0,

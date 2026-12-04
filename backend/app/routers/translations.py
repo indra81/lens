@@ -1,8 +1,10 @@
 """Translations of a video's text: list the saved ones, read one, ask for a new one."""
 
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -11,12 +13,17 @@ from app.auth import User, require
 from app.db import get_db
 
 router = APIRouter(prefix="/api/videos", tags=["translations"])
+CODE = re.compile(r"^x-[a-z\-]{1,60}$")  # codes of languages members typed in
+
+
+class TranslateIn(BaseModel):
+    language: str  # a listed code ("nl"), a listed name ("Dutch") or any other language ("Tagalog")
 
 
 def _row(db: Connection, video_id: UUID, lang: str):
     return db.execute(
-        text("SELECT lang, status, content, parts_done, parts_total, error, updated_at FROM video_translations"
-             " WHERE video_id = :id AND lang = :lang"),
+        text("SELECT lang, lang_name, status, content, parts_done, parts_total, error, updated_at"
+             " FROM video_translations WHERE video_id = :id AND lang = :lang"),
         {"id": video_id, "lang": lang},
     ).mappings().first()
 
@@ -29,19 +36,21 @@ def _out(r) -> dict:
 
 
 def _check(lang: str) -> None:
-    if lang not in translate.LANGUAGES:
+    if lang not in translate.LANGUAGES and not CODE.match(lang):
         raise HTTPException(404, "Unknown language")
 
 
 @router.get("/{video_id}/translations")
 def list_translations(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("member"))):
+    """The languages to offer (listed ones plus any a member added before) and this video's saved ones."""
     rows = db.execute(text("SELECT lang, status, updated_at FROM video_translations WHERE video_id = :id"),
                       {"id": video_id}).mappings()
     saved = {r["lang"]: ("failed" if translate.is_stale(r["status"], r["updated_at"]) else r["status"]) for r in rows}
-    return {
-        "languages": [{"code": c, "name": n.split(" (")[0]} for c, n in translate.LANGUAGES.items()],
-        "saved": saved,
-    }
+    added = db.execute(text("SELECT DISTINCT ON (lang) lang, lang_name FROM video_translations"
+                            " WHERE lang LIKE 'x-%' AND status = 'done' ORDER BY lang, updated_at DESC")).all()
+    languages = [{"code": c, "name": n} for c, n in translate.LANGUAGES.items()] \
+        + [{"code": c, "name": n} for c, n in added]
+    return {"languages": sorted(languages, key=lambda l: l["name"].lower()), "saved": saved}
 
 
 @router.get("/{video_id}/translations/{lang}")
@@ -54,11 +63,14 @@ def get_translation(video_id: UUID, lang: str, db: Connection = Depends(get_db),
     return _out(r)
 
 
-@router.post("/{video_id}/translations/{lang}", status_code=202)
-def request_translation(video_id: UUID, lang: str, tasks: BackgroundTasks, db: Connection = Depends(get_db),
-                        user: User = Depends(require("member"))):
+@router.post("/{video_id}/translations", status_code=202)
+def request_translation(video_id: UUID, body: TranslateIn, tasks: BackgroundTasks,
+                        db: Connection = Depends(get_db), user: User = Depends(require("member"))):
     """Starts a translation unless one is saved or already running; the page then polls GET."""
-    _check(lang)
+    try:
+        lang, lang_name = translate.resolve(body.language)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     if not db.execute(text("SELECT 1 FROM videos WHERE id = :id AND status = 'ready' AND removed_at IS NULL"),
                       {"id": video_id}).first():
         raise HTTPException(404, "Video not found or not analysed yet")
@@ -66,16 +78,16 @@ def request_translation(video_id: UUID, lang: str, tasks: BackgroundTasks, db: C
     claimed = db.execute(
         text(
             """
-            INSERT INTO video_translations (video_id, lang, requested_by) VALUES (:id, :lang, :by)
+            INSERT INTO video_translations (video_id, lang, lang_name, requested_by) VALUES (:id, :lang, :name, :by)
             ON CONFLICT (video_id, lang) DO UPDATE
-               SET status = 'working', error = NULL, parts_done = 0, parts_total = 0,
+               SET status = 'working', error = NULL, parts_done = 0, parts_total = 0, lang_name = :name,
                    requested_by = :by, created_at = now(), updated_at = now()
              WHERE video_translations.status = 'failed'
                 OR (video_translations.status = 'working' AND video_translations.updated_at < now() - :stale)
             RETURNING lang
             """
         ),
-        {"id": video_id, "lang": lang, "by": user.name, "stale": translate.STALE_AFTER},
+        {"id": video_id, "lang": lang, "name": lang_name, "by": user.name, "stale": translate.STALE_AFTER},
     ).first()
     result = _out(_row(db, video_id, lang))
     if claimed:

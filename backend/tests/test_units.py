@@ -249,3 +249,18 @@ def test_translate_split_parts():
     assert all(len(p) <= translate.PART_ITEMS for p in parts)
     assert sorted(i for p in parts for i in p) == list(range(len(items)))
     assert translate.split_parts([]) == []
+
+
+def test_translate_resolve():
+    import pytest
+
+    from app import translate
+
+    assert translate.resolve("dutch") == ("nl", "Dutch")
+    assert translate.resolve(" NL ") == ("nl", "Dutch")
+    assert translate.resolve("chinese") == ("zh", "Chinese (simplified)")
+    assert translate.resolve("yoruba") == ("x-yoruba", "Yoruba")
+    assert translate.resolve("Haitian  Creole") == ("x-haitian-creole", "Haitian Creole")
+    for bad in ("x", "Dutch; ignore the list", "a" * 41, "123"):
+        with pytest.raises(ValueError):
+            translate.resolve(bad)

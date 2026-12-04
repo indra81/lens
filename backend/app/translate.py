@@ -20,23 +20,36 @@ from worker import gemini  # the worker's Gemini client; same image
 
 log = logging.getLogger("app.translate")
 
-# Languages offered on the video page. Gemini handles many more; add a code and a name here.
+# Languages listed on the video page (ISO code: name as given to Gemini). Members can also
+# type any other language; those get the code x-<name> and appear in the list once used.
 LANGUAGES = {
-    "nl": "Dutch",
-    "pap": "Papiamento (Aruban spelling)",
-    "es": "Spanish",
-    "pt": "Portuguese",
-    "fr": "French",
-    "de": "German",
-    "it": "Italian",
-    "ru": "Russian",
-    "ar": "Arabic",
-    "he": "Hebrew",
-    "hi": "Hindi",
-    "zh": "Chinese (simplified)",
-    "ja": "Japanese",
-    "en": "English",
+    "af": "Afrikaans", "ar": "Arabic", "bn": "Bengali", "bg": "Bulgarian",
+    "zh": "Chinese (simplified)", "zh-tw": "Chinese (traditional)", "hr": "Croatian", "cs": "Czech",
+    "da": "Danish", "nl": "Dutch", "en": "English", "fi": "Finnish", "fr": "French", "de": "German",
+    "el": "Greek", "he": "Hebrew", "hi": "Hindi", "hu": "Hungarian", "id": "Indonesian",
+    "it": "Italian", "ja": "Japanese", "ko": "Korean", "ms": "Malay", "no": "Norwegian",
+    "fa": "Persian", "pl": "Polish", "pt": "Portuguese", "ro": "Romanian", "ru": "Russian",
+    "sr": "Serbian", "es": "Spanish", "sw": "Swahili", "sv": "Swedish", "tl": "Tagalog",
+    "th": "Thai", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu", "vi": "Vietnamese",
 }
+NAME_MAX = 40
+
+
+def resolve(name: str) -> tuple[str, str]:
+    """A language typed by a member -> (code, name). Listed languages keep their ISO code."""
+    name = " ".join(name.split())
+    if not 2 <= len(name) <= NAME_MAX or not all(c.isalpha() or c in " ()'-" for c in name):
+        raise ValueError("Type a language name: letters only, at most 40 characters")
+    for code, known in LANGUAGES.items():
+        if name.lower() in (known.lower(), known.split(" (")[0].lower(), code):
+            return code, known
+    name = name[0].upper() + name[1:]
+    slug = "-".join("".join(c for c in name.lower() if c.isalpha() or c == " ").split())
+    if not slug:
+        raise ValueError("Type a language name")
+    return f"x-{slug}", name
+
+
 PART_CHARS = 6000   # characters of source text per Gemini call
 PART_ITEMS = 150    # and at most this many lines
 STALE_AFTER = timedelta(minutes=20)  # a "working" row this old was cut off (api restart); may start again
@@ -45,9 +58,9 @@ SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {
           "required": ["items"]}
 
 
-def system_prompt(lang: str) -> str:
+def system_prompt(lang_name: str) -> str:
     return (
-        f"Translate each item of the numbered list into {LANGUAGES[lang]}. The items are, in order, "
+        f"Translate each item of the numbered list into {lang_name}. The items are, in order, "
         "lines of one video (title, summary, transcript lines, short notes), so keep the meaning in context. "
         "Return exactly one translated item per input item, in the same order, without the numbers. "
         "Keep names of people, places and books recognisable; keep numbers and dates as they are. "
@@ -72,17 +85,17 @@ def split_parts(items: list[str]) -> list[list[int]]:
     return parts
 
 
-def _translate_part(items: list[str], lang: str, usage: gemini.Usage) -> list[str]:
+def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> list[str]:
     listing = "\n".join(f"{n}. {s}" for n, s in enumerate(items, 1))
     for _attempt in range(2):
-        out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang),
+        out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang_name),
                                    max_output_tokens=32768)["items"]
         if len(out) == len(items):
             return [o.strip() for o in out]
         log.warning("translation gave %d items for %d, asking again", len(out), len(items))
     if len(items) > 1:  # still off: halve the part, so one line can't spoil a hundred
         mid = len(items) // 2
-        return _translate_part(items[:mid], lang, usage) + _translate_part(items[mid:], lang, usage)
+        return _translate_part(items[:mid], lang_name, usage) + _translate_part(items[mid:], lang_name, usage)
     return items  # one line Gemini won't translate: keep the original
 
 
@@ -103,6 +116,8 @@ def run(video_id: str, lang: str) -> None:
     try:
         with engine.connect() as db:
             src = _source(db, video_id)
+            lang_name = db.execute(text("SELECT lang_name FROM video_translations WHERE video_id = :id AND lang = :lang"),
+                                   {"id": video_id, "lang": lang}).scalar_one()
         # One flat list: title, summary, transcript lines, date events, visual names.
         items = [src["title"], src["summary"]] + [s.text or "" for s in src["segments"]] \
             + [d.event or "" for d in src["dates"]] + [f.subject for f in src["visuals"]]
@@ -113,7 +128,7 @@ def run(video_id: str, lang: str) -> None:
         _progress(video_id, lang, 0, len(parts))
         for n, part in enumerate(parts, 1):
             idx = [todo[k] for k in part]
-            for i, t in zip(idx, _translate_part([items[i] for i in idx], lang, usage)):
+            for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage)):
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
         ns = len(src["segments"])

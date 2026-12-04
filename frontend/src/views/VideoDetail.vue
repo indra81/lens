@@ -66,12 +66,28 @@ const tr = ref<Translation | null>(null)  // the translation being shown or made
 const trError = ref('')
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 const shown = computed(() => (tr.value?.status === 'done' ? tr.value.content : null))
-const langName = (code: string) => translations.value?.languages.find((l) => l.code === code)?.name ?? code
+const langName = (code: string) =>
+  translations.value?.languages.find((l) => l.code === code)?.name ?? (tr.value?.lang === code ? tr.value.lang_name : code)
+const langSearch = ref('')  // filters the menu; a language not listed can be typed in here
 const sortedLanguages = computed(() => {
   const ls = translations.value?.languages ?? []
   const saved = translations.value?.saved ?? {}
-  return [...ls].sort((a, b) => Number(saved[b.code] === 'done') - Number(saved[a.code] === 'done'))
+  const q = langSearch.value.trim().toLowerCase()
+  return ls
+    .filter((l) => !q || l.name.toLowerCase().includes(q))
+    .sort((a, b) => Number(saved[b.code] === 'done') - Number(saved[a.code] === 'done'))
 })
+const typedLanguage = computed(() => {
+  const q = langSearch.value.trim()
+  return q.length >= 2 && !sortedLanguages.value.length ? q : ''  // offered only when nothing listed matches
+})
+const langMenu = ref(false)
+
+function pickLanguage(language: string) {
+  langMenu.value = false
+  langSearch.value = ''
+  showTranslation(language)
+}
 const visualName = (f: Frame) => shown.value?.visuals[f.id] ?? f.subject
 const dateEvent = (d: VideoDate) => shown.value?.dates[d.id] ?? d.event
 
@@ -94,6 +110,12 @@ async function showTranslation(lang: string | null, remember = true) {
     tr.value = saved === 'done' || saved === 'working'
       ? await api.translation(props.id, lang)
       : await api.translate(props.id, lang)  // starts it (or joins one already running)
+    // A typed-in language comes back with its code: list it and remember the code.
+    const list = translations.value
+    if (list && !list.languages.some((l) => l.code === tr.value!.lang)) {
+      list.languages.push({ code: tr.value.lang, name: tr.value.lang_name })
+    }
+    if (remember) localStorage.setItem(PREFERRED_KEY, tr.value.lang)
     followTranslation()
   } catch (e) {
     trError.value = String(e)
@@ -252,21 +274,41 @@ onUnmounted(() => clearTimeout(pollTimer))
       </v-chip>
       <!-- Translate: pick a language; made once with Gemini, then saved for everyone -->
       <div v-if="translations && video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mb-2">
-        <v-menu>
+        <v-menu v-model="langMenu" :close-on-content-click="false">
           <template #activator="{ props: menu }">
             <v-btn v-bind="menu" variant="tonal" size="small" prepend-icon="mdi-translate" append-icon="mdi-menu-down">
               {{ tr ? langName(tr.lang) : 'Translate' }}
             </v-btn>
           </template>
-          <v-list density="compact" max-height="420">
-            <v-list-item v-if="tr" prepend-icon="mdi-undo" title="Original" @click="showTranslation(null)" />
-            <v-divider v-if="tr" />
+          <v-list density="compact" max-height="460" min-width="260">
+            <div class="px-3 pt-1 pb-2">
+              <v-text-field
+                v-model="langSearch"
+                placeholder="Find or type a language"
+                prepend-inner-icon="mdi-magnify"
+                density="compact"
+                variant="outlined"
+                hide-details
+                autofocus
+                maxlength="40"
+                @keydown.enter="sortedLanguages.length === 1 ? pickLanguage(sortedLanguages[0].code) : typedLanguage && pickLanguage(typedLanguage)"
+              />
+            </div>
+            <v-list-item v-if="tr && !langSearch" prepend-icon="mdi-undo" title="Original" @click="langMenu = false; showTranslation(null)" />
+            <v-divider v-if="tr && !langSearch" />
+            <v-list-item
+              v-if="typedLanguage"
+              prepend-icon="mdi-plus"
+              :title="`Translate into ${typedLanguage}`"
+              subtitle="Not in the list: Gemini will try"
+              @click="pickLanguage(typedLanguage)"
+            />
             <v-list-item
               v-for="l in sortedLanguages"
               :key="l.code"
               :title="l.name"
               :active="tr?.lang === l.code"
-              @click="showTranslation(l.code)"
+              @click="pickLanguage(l.code)"
             >
               <template #append>
                 <span v-if="translations.saved[l.code] === 'done'" class="text-caption text-medium-emphasis ml-4">saved</span>
