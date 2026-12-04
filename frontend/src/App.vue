@@ -22,6 +22,7 @@ const nav = [
   { title: 'Series', to: '/series', icon: 'mdi-folder-play-outline' },
   { title: 'Tags', to: '/tags', icon: 'mdi-tag-multiple-outline' },
   { title: 'Connections', to: '/connections', icon: 'mdi-graph-outline' },
+  { title: 'Timeline', to: '/timeline', icon: 'mdi-timeline-clock-outline' },
   { title: 'Music', to: '/music', icon: 'mdi-music-note-outline' },
   ...(user.isAdmin ? [{ title: 'Processing', to: '/status', icon: 'mdi-progress-clock' }] : []),
 ]
@@ -34,6 +35,7 @@ const activeTab = computed(() => {
   if (p.startsWith('/connections')) return '/connections'
   if (p.startsWith('/music')) return '/music'
   if (p.startsWith('/tags')) return '/tags'
+  if (p.startsWith('/timeline')) return '/timeline'
   if (p === '/' || p.startsWith('/videos')) return '/'
   return null
 })
@@ -131,7 +133,9 @@ const initials = user.name
 
     <v-main>
       <v-container class="page">
-        <RouterView :key="$route.fullPath" />
+        <!-- A new page for every URL, except pages that keep their state while they change their
+             own query (the timeline's range): those are only replaced when the path changes. -->
+        <RouterView :key="$route.meta.ownQuery ? $route.path : $route.fullPath" />
       </v-container>
     </v-main>
 

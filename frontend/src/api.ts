@@ -96,6 +96,31 @@ export interface VideoHit {
   series_name: string | null
   snippet: string | null
 }
+/** A date mentioned in a video. Years are negative for BC. */
+export interface VideoDate {
+  id: number
+  year_from: number
+  year_to: number
+  month: number | null
+  day: number | null
+  precision: 'day' | 'month' | 'year' | 'decade' | 'century' | 'millennium'
+  label: string
+  event: string
+  t_s: number | null
+}
+export interface TimelineEntry extends VideoDate { video_id: string; title: string; thumbnail_url: string | null }
+export interface Timeline {
+  from: number
+  to: number
+  bucket_size: number
+  buckets: { start: number; end: number; count: number }[]
+  entries: TimelineEntry[]
+  total: number
+  videos: number
+  older: number
+  earliest: number | null
+  latest: number | null
+}
 export interface TagCount { id: number; name: string; slug: string; kind: string; video_count: number }
 export interface TagDuplicate { a: TagCount; b: TagCount; similarity: number }
 export interface SearchResults { videos: VideoHit[]; moments: SearchHit[] }
@@ -152,8 +177,51 @@ export const api = {
   addNote: (videoId: string, body: string, t_s?: number) => request<Note>('POST', `/api/videos/${videoId}/notes`, { body, t_s }),
   deleteNote: (noteId: number) => request<void>('DELETE', `/api/notes/${noteId}`),
   music: () => request<Song[]>('GET', '/api/music'),
+  timeline: (o: { from?: number; to?: number; tag?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (o.from != null) q.set('from', String(o.from))
+    if (o.to != null) q.set('to', String(o.to))
+    if (o.tag) q.set('tag', o.tag)
+    return request<Timeline>('GET', `/api/timeline?${q}`)
+  },
+  videoDates: (videoId: string) => request<VideoDate[]>('GET', `/api/videos/${videoId}/dates`),
   connections: (minVideos = 1, limit = 200) =>
     request<Connections>('GET', `/api/connections?min_videos=${minVideos}&limit=${limit}`),
+}
+
+/** 1307 -> "1307", -312 -> "312 BC". */
+export function formatYear(y: number): string {
+  return y < 0 ? `${-y} BC` : String(y)
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th')
+
+/** When a date is, in a short uniform form: "13 Oct 1307", "1914–1918", "1960s", "14th century". */
+export function formatWhen(d: VideoDate): string {
+  const { year_from: a, year_to: b } = d
+  if (d.precision === 'day' && d.month && d.day) return `${d.day} ${MONTHS[d.month - 1]} ${formatYear(a)}`
+  if (d.precision === 'month' && d.month) return `${MONTHS[d.month - 1]} ${formatYear(a)}`
+  if (d.precision === 'decade' && a > 0 && b - a === 9 && a % 10 === 0) return `${a}s`
+  if (d.precision === 'century' && b - a === 99) {
+    const c = a > 0 ? Math.ceil(b / 100) : Math.ceil(-a / 100)
+    return `${ordinal(c)} century${a < 0 ? ' BC' : ''}`
+  }
+  if (d.precision === 'millennium' && b - a === 999) {
+    const m = a > 0 ? Math.ceil(b / 1000) : Math.ceil(-a / 1000)
+    return `${ordinal(m)} millennium${a < 0 ? ' BC' : ''}`
+  }
+  if (a === b) return formatYear(a)
+  return a < 0 && b < 0 ? `${-a}–${-b} BC` : `${formatYear(a)}–${formatYear(b)}`
+}
+
+/** "1300", "300 BC", "300bc" -> 1300, -300. Null when it isn't a year. */
+export function parseYear(text: string): number | null {
+  const m = text.trim().match(/^(-?\d{1,6})\s*(bc|bce|v\.?\s?chr\.?)?$/i)
+  if (!m) return null
+  const n = Number(m[1])
+  if (!n) return null
+  return m[2] ? -Math.abs(n) : n
 }
 
 export function formatTime(s: number | null | undefined): string {

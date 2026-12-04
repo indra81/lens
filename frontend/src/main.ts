@@ -13,6 +13,7 @@ import StatusView from './views/StatusView.vue'
 import ConnectionsView from './views/ConnectionsView.vue'
 import MusicView from './views/MusicView.vue'
 import TagsView from './views/TagsView.vue'
+import TimelineView from './views/TimelineView.vue'
 import './style.css'
 
 const router = createRouter({
@@ -26,6 +27,7 @@ const router = createRouter({
     { path: '/connections', component: ConnectionsView },
     { path: '/music', component: MusicView },
     { path: '/tags', component: TagsView },
+    { path: '/timeline', component: TimelineView, meta: { ownQuery: true } },
     { path: '/status', component: StatusView },
   ],
   scrollBehavior: () => ({ top: 0 }),

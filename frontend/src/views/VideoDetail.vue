@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, type Frame, type VideoDetail } from '../api'
+import { api, formatTime, formatWhen, type Frame, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -38,6 +38,7 @@ const visualKind = ref<string | null>(null)  // filter; null = all
 const shownVisuals = computed(() =>
   visualKind.value ? keyVisuals.value.filter((f) => f.subject_kind === visualKind.value) : keyVisuals.value,
 )
+const dates = ref<VideoDate[]>([])  // dates the video mentions, in time order
 const enlarged = ref<Frame | null>(null)  // screenshot shown large in a dialog
 const aiTags = computed(() => video.value?.tags.filter((t) => t.source === 'ai') ?? [])
 const memberTags = computed(() => video.value?.tags.filter((t) => t.source === 'member') ?? [])
@@ -60,6 +61,7 @@ const activeSegment = computed(() =>
 async function load() {
   try {
     const [v, s] = await Promise.all([api.video(props.id), api.streamUrl(props.id)])
+    api.videoDates(props.id).then((d) => (dates.value = d)).catch(() => {})
     video.value = v
     streamUrl.value = s.url
     const t = Number(route.query.t)
@@ -257,6 +259,26 @@ onMounted(load)
         </v-card>
       </v-dialog>
 
+      <template v-if="dates.length">
+        <h2 class="section-title"><v-icon icon="mdi-timeline-clock-outline" class="mr-2" />Dates mentioned</h2>
+        <v-card variant="flat" border class="mb-6">
+          <v-list density="compact" class="py-0">
+            <template v-for="(d, i) in dates" :key="d.id">
+              <v-divider v-if="i" />
+              <v-list-item :class="{ 'cursor-pointer': d.t_s != null }" @click="d.t_s != null && seek(d.t_s)">
+                <template #prepend>
+                  <span class="date-when">{{ formatWhen(d) }}</span>
+                </template>
+                <v-list-item-title class="text-body-2">{{ d.event }}</v-list-item-title>
+                <template #append>
+                  <span v-if="d.t_s != null" class="text-caption text-medium-emphasis">{{ formatTime(d.t_s) }}</span>
+                </template>
+              </v-list-item>
+            </template>
+          </v-list>
+        </v-card>
+      </template>
+
       <template v-if="screenshots.length">
         <h2 class="section-title"><v-icon icon="mdi-text-box-outline" class="mr-2" />Text on screen</h2>
         <v-row dense>
@@ -378,3 +400,7 @@ onMounted(load)
     </v-col>
   </v-row>
 </template>
+
+<style scoped>
+.date-when { width: 130px; flex-shrink: 0; font-weight: 600; font-size: 0.875rem; }
+</style>

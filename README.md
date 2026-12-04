@@ -189,6 +189,11 @@ necropolis"), on top of the 12 regular tags. A dynasty is kept only when its nam
 in the video's transcript, on-screen text, title or description, so none are borrowed from the
 existing-tags list; a single passing line in a long video can still be missed.
 
+The same step also collects the **dates** a video names (years, exact days, decades,
+centuries, spans; BC as negative years) for the Timeline page and each video's "Dates
+mentioned". A year, month or day is kept only when its number occurs in the video's own material.
+Videos analysed before the timeline existed get their dates with `make retag`.
+
 To file existing tags under a new kind without re-tagging, as for dynasties:
 `make dynasty-tags` lists the candidates (one Gemini call), and after checking the list
 `make dynasty-tags ARGS=--apply` re-files exactly those.

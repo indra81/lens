@@ -181,3 +181,36 @@ def test_named_in():
     assert not named_in(text, "House of Savoy")
     assert not named_in(text, "Ming dynasty")  # "Coming" is not a word start
     assert named_in("the Rothschilds can be traced", "Rothschild family")
+
+
+def test_clean_dates():
+    from worker.pipeline import clean_dates
+
+    source = "On 13 October 1307 the Templars were arrested. Rome burned in 64 AD. In the 1300s..."
+    got = clean_dates(
+        [
+            {"label": "13 October 1307", "year_from": 1307, "year_to": 1307, "month": 10, "day": 13,
+             "precision": "day", "event": "Templars arrested", "at": "01:05"},
+            {"label": "1307", "year_from": 1307, "year_to": 1307, "month": 0, "day": 0,
+             "precision": "day", "event": "Templars arrested", "at": ""},          # duplicate? no: month differs
+            {"label": "1492", "year_from": 1492, "year_to": 1492, "month": 0, "day": 0,
+             "precision": "year", "event": "Not in the video", "at": ""},          # year not in source
+            {"label": "the 1300s", "year_from": 1301, "year_to": 1400, "month": 5, "day": 2,
+             "precision": "century", "event": "Templar era", "at": ""},           # month dropped
+            {"label": "year 0", "year_from": 0, "year_to": 0, "month": 0, "day": 0,
+             "precision": "year", "event": "No such year", "at": ""},
+        ],
+        source,
+    )
+    assert [(d["year_from"], d["month"], d["day"], d["precision"]) for d in got] == [
+        (1307, 10, 13, "day"), (1307, None, None, "year"), (1301, None, None, "century")]
+    assert got[0]["t_s"] == 65
+
+
+def test_timeline_bucket_size():
+    from app.routers.timeline import bucket_size
+
+    assert bucket_size(-3000, 2026) == 100     # 51 centuries
+    assert bucket_size(1900, 2026) == 5        # 26 five-year steps
+    assert bucket_size(1939, 1945) == 1
+    assert bucket_size(-100000, 2026) == 1000  # coarsest even if over the limit

@@ -685,6 +685,9 @@ def _cover_art(ctx: Context, url: str | None, release_group: str | None) -> str 
     return None
 
 
+DATE_PRECISIONS = ["day", "month", "year", "decade", "century", "millennium"]
+MAX_DATES = 40
+
 SUMMARY_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -701,6 +704,23 @@ SUMMARY_SCHEMA = {
                 "required": ["name", "kind", "at"],
             },
         },
+        "dates": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "label": {"type": "STRING", "description": "the date as the video puts it"},
+                    "year_from": {"type": "INTEGER", "description": "negative for BC"},
+                    "year_to": {"type": "INTEGER", "description": "same as year_from unless a span"},
+                    "month": {"type": "INTEGER", "description": "1-12, or 0 when not given"},
+                    "day": {"type": "INTEGER", "description": "1-31, or 0 when not given"},
+                    "precision": {"type": "STRING", "enum": DATE_PRECISIONS},
+                    "event": {"type": "STRING"},
+                    "at": {"type": "STRING", "description": "MM:SS where it first comes up, or empty"},
+                },
+                "required": ["label", "year_from", "year_to", "month", "day", "precision", "event", "at"],
+            },
+        },
         "dynasties": {
             "type": "ARRAY",
             "items": {
@@ -713,7 +733,7 @@ SUMMARY_SCHEMA = {
             },
         },
     },
-    "required": ["summary", "tags", "dynasties"],
+    "required": ["summary", "tags", "dynasties", "dates"],
 }
 
 SUMMARY_PROMPT = """Below are the title, transcript and on-screen content of one video.
@@ -735,6 +755,15 @@ Write:
   ("House of Savoy", "House of Habsburg") or "<Name> family" for non-royal ones ("Medici family",
   "Rothschild family"). Only dynasties named in this video's material; the existing tags at
   the end are a naming guide, never a source. Empty when there are none.
+- dates: the dates and years the video names for things that happened (or are said to have
+  happened, or are predicted), in the order they come up, at most 40. Only dates actually said or
+  shown, never ones you work out yourself, and not the video's own upload or recording date.
+  label: as the video puts it ("14 July 1789", "1307", "the 1300s", "312 BC", "World War I"
+  only when it gives the years). year_from/year_to: the years covered, negative for BC, both the
+  same for one year or day; a span ("1914 to 1918") from first to last; "the 1300s" or "the 14th
+  century" 1301 to 1400; "the 1960s" 1960 to 1969. month/day only for an exact date, else 0.
+  precision: day, month, year, decade, century or millennium. event: what happened then, at
+  most 8 words, in English ("Templars arrested in France"). One entry per date and event.
   at = MM:SS where it first comes up, if you can tell.
   The material ends with the library's existing tags. When one means the same thing as a tag
   you would give, use its exact name ("Aliens", not "Alien" or "The Aliens"). Only reuse a tag
@@ -756,6 +785,45 @@ def named_in(material: str, name: str) -> bool:
     Guards against Gemini borrowing a dynasty from the existing-tags list."""
     words = [w for w in re.findall(r"[^\W\d_]+", _DYNASTY_FILLER.sub(" ", name)) if len(w) >= 3]
     return any(re.search(r"\b" + re.escape(w[:6]), material, re.I) for w in words)
+
+
+def clean_dates(raw: list[dict], source: str) -> list[dict]:
+    """Checks Gemini's dates: plausible years (BC as negatives, no year 0), a valid month/day only
+    for exact dates, and for a year, month or day the year's number has to occur in the video's
+    material, so dates Gemini works out (or borrows) itself are left out. Duplicates dropped."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for d in raw[:MAX_DATES * 2]:
+        try:
+            y0, y1 = int(d.get("year_from")), int(d.get("year_to") or d.get("year_from"))
+        except (TypeError, ValueError):
+            continue
+        if y1 < y0:
+            y0, y1 = y1, y0
+        precision = d.get("precision") if d.get("precision") in DATE_PRECISIONS else "year"
+        label = " ".join(str(d.get("label") or "").split())[:80]
+        event = " ".join(str(d.get("event") or "").split())[:120]
+        if not label or not event or 0 in (y0, y1) or not (-100_000 <= y0 <= 3000 and -100_000 <= y1 <= 3000):
+            continue
+        if precision in ("day", "month", "year") and not re.search(rf"(?<!\d){abs(y0)}(?!\d)", source):
+            continue
+        month = d.get("month") if isinstance(d.get("month"), int) and 1 <= d["month"] <= 12 else None
+        day = d.get("day") if month and isinstance(d.get("day"), int) and 1 <= d["day"] <= 31 else None
+        if precision not in ("day", "month"):
+            month = day = None
+        elif month is None:
+            precision = "year"  # "exact" without a month is just the year
+        # An exact day is one entry (Gemini sometimes repeats it in other words); years and
+        # spans can hold several events.
+        key = (y0, month, day) if precision == "day" else (y0, y1, month, day, event.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"year_from": y0, "year_to": y1, "month": month, "day": day, "precision": precision,
+                    "label": label, "event": event, "t_s": parse_ts(d.get("at"))})
+        if len(out) >= MAX_DATES:
+            break
+    return out
 
 
 def summarize_and_tag(ctx: Context) -> None:
@@ -846,9 +914,20 @@ def summarize_and_tag(ctx: Context) -> None:
             )
         if left_out:
             log.info("dynasties the video doesn't name, left out: %s", left_out)
+        db.execute(text("DELETE FROM video_dates WHERE video_id = :id"), {"id": ctx.id})
+        dates = clean_dates(result.get("dates", []), source)
+        if dates:
+            db.execute(
+                text(
+                    "INSERT INTO video_dates (video_id, year_from, year_to, month, day, precision, label, event, t_s)"
+                    " VALUES (:v, :year_from, :year_to, :month, :day, :precision, :label, :event, :t_s)"
+                ),
+                [{"v": ctx.id, **d} for d in dates],
+            )
         # Tags of the previous analysis that no video uses any more.
         dropped = delete_unused_tags(db, (set(old_tags) | skipped) - seen)
-    log.info("summary: %d chars, %d tags (%d unused old tags deleted)", len(summary or ""), len(seen), dropped)
+    log.info("summary: %d chars, %d tags, %d dates (%d unused old tags deleted)",
+             len(summary or ""), len(seen), len(dates), dropped)
 
 
 def embed(ctx: Context) -> None:
