@@ -28,12 +28,10 @@ Roles: `member` (default for every user: watch, search, add notes and tags),
 
 ## Status
 
-Working: ingest, duplicate detection, job queue with retries, Drive streaming with
-seeking, video list/detail/search, notes, member tags, tag merging, admin status.
-
-Next (stubs in `backend/worker/pipeline.py`): keyframe extraction, Gemini transcription,
-frame analysis (OCR + scene description), music identification, summary/tags, embeddings,
-then semantic search and Ask AI.
+Working: ingest from the Telegram/Drive script, duplicate detection, Drive streaming with
+seeking, video analysis (transcript, screens, text on screen, music, summary, topics, dates),
+search by words and by meaning, series, topics, connections, timeline, notes, translations,
+admin processing page with an audit log, Lens login pages, and the protections in **Security**.
 
 ## Local development (Mac)
 
@@ -49,6 +47,7 @@ server setup, and its nginx needs the Let's Encrypt certificates that only exist
 - App: http://localhost:5173 — API docs: http://localhost:8000/api/docs
 - Keycloak admin: http://localhost:8180 (user/password from `.env`). Create a user in realm
   `lens` to sign in; new users get the `member` role automatically.
+- The site name comes from `APP_NAME` in `.env` (`npm run dev` reads it; restart it after a change).
 - Backend unit tests: `make test`
 - Logs: `make logs`. Database shell: `make psql`. Stop: `make down`.
 
@@ -192,47 +191,78 @@ What protects the site, and what to do when it gets in the way.
 - **Rate limits** (nginx, per address; over the limit the answer is 429): API 10 a second
   (bursts of 40), videos and screenshots 30 a second, Keycloak pages 5 a second, password and
   code forms 10 a minute, token requests 60 a minute.
-- **Translations:** at most `TRANSLATIONS_PER_MEMBER_PER_DAY` (10) new translations per member
-  and `TRANSLATIONS_PER_DAY` (40) for the whole site per 24 hours. Saved ones are always free.
+- **Translations:** at most 10 new translations per member and 40 for the whole site per 24
+  hours. Saved ones are always free.
 - **Headers:** Content-Security-Policy (scripts only from the site), no framing by other sites,
   HSTS, no camera/microphone/location access.
-- **Video links** are signed for the member who opened the video and last an hour
-  (`STREAM_URL_TTL_S`); the player gets a new one by itself when it expires. Each playback is
+- **Video links** are signed for the member who opened the video and last an hour; the player gets a new one by itself when it expires. Each playback is
   logged with the member's Keycloak id, so a shared link can be traced
   (`make prod-logs | grep "stream "`). Screenshot links last 6 hours.
-- **Searches by meaning** run the embedding model on the server: at most
-  `SEMANTIC_SEARCHES_PER_MINUTE` (20) per member per minute; repeated queries come from a cache.
+- **Searches by meaning** run the embedding model on the server: at most 20 per member per
+  minute; repeated queries come from a cache.
 - **Admin actions** (editing or deleting someone else's note, removing topics, merging topics,
   marking topics as different, reprocessing, dropping translations) are kept in the `admin_audit`
   table, with the deleted text, and listed on the Processing page.
 - The API refuses to start on the public site without its own `URL_SIGNING_SECRET`.
 - The API documentation (`/api/docs`) is only on in local development.
+- The limits above are defaults in `backend/app/config.py` (`translations_per_member_per_day`,
+  `translations_per_day`, `stream_url_ttl_s`, `semantic_searches_per_minute`) and the nginx
+  template; change them there and release.
 - `make keycloak-security` applies the Keycloak settings above (and the site name on the login
-  pages); the deploy runs it every time.
+  pages); see below.
 
 ### Keycloak admin console
 
-nginx blocks `/admin` and the master realm, so the console is only reachable on the server
-itself (port 8081, bound to localhost). From your Mac, open a tunnel and keep it running:
+nginx blocks `/admin` and Keycloak's master (admin) realm, so the admin console is not on the
+internet. Keycloak listens for it only on the server itself, on `127.0.0.1:8081`, and you reach
+that through an SSH tunnel from your Mac.
+
+**1. Open the tunnel** (same SSH login as for the server; add `-i ~/.ssh/<your key>` if you
+normally pass a key) and leave it running:
 
 ```bash
-ssh -N -L 8081:localhost:8081 ubuntu@<server>
+ssh -N -L 8081:localhost:8081 ubuntu@aporrhetaesoterika.xyz
 ```
 
-Then open http://localhost:8081/admin/ and sign in as the Keycloak admin.
+`-N` only forwards, it opens no shell, so the terminal seems to hang: that is the tunnel. The
+server's IP works instead of the domain too (and is needed if the domain is ever put behind a
+proxy such as Cloudflare). The local port must be **8081**: Keycloak sends the console's sign-in
+to `http://localhost:8081`, so another local port breaks the sign-in.
 
-`make keycloak-security` on the server asks for the Keycloak admin username, password and, with
-two-step sign-in, the one-time code from your authenticator app (Enter uses the login from `.env`). The deploy runs it too, with the login from `.env`; Keycloak only reads that on its
-very first start, so if the admin password was changed in the console since, the deploy warns
-"Keycloak security settings not applied". The settings are kept in Keycloak's database, so then
-run it once by hand on the server (again only after the script changes):
+**2. Open http://localhost:8081/admin/** and sign in with your Keycloak admin account and the
+one-time code from your authenticator app.
+
+**3. Close the tunnel** with Ctrl+C when done.
+
+When it does not work:
+
+- *"Address already in use"*: a tunnel is already open (`lsof -nP -iTCP:8081` shows it), so just
+  use it, or close the other one.
+- *The sign-in page is a 404, or opens on `auth.<domain>`*: the master realm's address was not
+  moved to the tunnel yet. On the server run `make keycloak-security` (below).
+- *"Connection refused"* in the tunnel's terminal: Keycloak is not running or still starting;
+  check with `make prod-ps` on the server.
+- *Locked out after wrong tries*: the master realm locks the account after 5 wrong passwords
+  (for a minute, growing to 15 minutes); wait and try again.
+
+**Keycloak settings from the command line.** `make keycloak-security` (security settings) and
+`make keycloak-urls` (see **Moving to another domain**) run on the server, as `deploy` in
+`/opt/lens`. They talk to Keycloak's admin API on the same local port and ask for the admin
+username, password and one-time code (Enter uses the login from `.env`):
 
 ```bash
 make keycloak-security
 ```
 
-After the deploy that first blocks `/admin`, run it before using the tunnel: it moves the
-console's sign-in to the tunnel address.
+The deploy runs `make keycloak-security` too, with the login from `.env`. Keycloak only reads that
+login on its very first start, so when the admin was renamed, got another password or has
+two-step sign-in, the deploy warns "Keycloak security settings not applied" and the site carries
+on. The settings are kept in Keycloak's database: run it by hand once, and again only when
+`scripts/keycloak_admin.py` changes. After the deploy that first blocked `/admin`, run it before
+using the tunnel: it moves the console's sign-in to the tunnel address.
+
+Locally there is no tunnel: the dev Keycloak's console is http://localhost:8180, and port 8081
+stays free for a tunnel to the server.
 
 ## Changing how videos are tagged
 
@@ -316,7 +346,8 @@ Keycloak runs as its own container. nginx sends `https://<AUTH_DOMAIN>` to it. I
 everything (users, passwords, roles, realm settings) in its own `keycloak` database, which
 sits in the same Postgres container and volume as `lens`. On the first start it imports
 `keycloak/realm-lens.json` and creates the admin user from `KEYCLOAK_ADMIN_*`. After that the
-database is the only copy, so it is in the nightly backup together with `lens`.
+database is the only copy, so it is in the nightly backup together with `lens`. Its admin
+console is only reachable through the SSH tunnel (**Security → Keycloak admin console**).
 
 ## Moving to another domain
 
@@ -326,7 +357,8 @@ The domains come from the GitHub variables `APP_DOMAIN` and `AUTH_DOMAIN`. To mo
 2. On the server, one certificate for new and old names (it is stored under the first name,
    which must be the new `APP_DOMAIN`):
    `make cert-add DOMAINS="new.example new-auth.example old.example old-auth.example"`
-3. On the server, let Keycloak accept sign-ins from both sites:
+3. On the server, let Keycloak accept sign-ins from both sites (asks for the Keycloak admin
+   login, like `make keycloak-security`):
    `make keycloak-urls DOMAINS="new.example old.example"`
 4. GitHub variables: new `APP_DOMAIN` and `AUTH_DOMAIN`, and `OLD_DOMAINS` = the old names
    (space separated). nginx then sends the old names to the new ones with a 301.
@@ -556,7 +588,10 @@ make github-secrets
 | Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
 `ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
-[Email alerts](#email-alerts).
+[Email alerts](#email-alerts). `OLD_DOMAINS` (optional) lists previous domain names that nginx
+forwards to the current ones; see [Moving to another domain](#moving-to-another-domain).
+`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` only create Keycloak's first admin; after
+that the admin is managed in Keycloak itself.
 
 The database passwords only take effect when the database is first created; changing them
 later also needs an `ALTER USER` in Postgres.

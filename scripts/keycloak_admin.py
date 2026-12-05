@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Applies Lens's Keycloak security settings through Keycloak's admin API (called by
-scripts/keycloak-security.sh, which explains the settings).
+"""Changes Lens's Keycloak through its admin API, on Keycloak's local admin port. Commands:
+
+  security          the security settings (scripts/keycloak-security.sh explains them)
+  urls DOMAIN...    the web addresses the site's client (lens-web) accepts (scripts/keycloak-urls.sh)
 
 Signs in to the master realm as a Keycloak admin. In a terminal it asks for the username,
 password and, for an admin with two-step sign-in, the one-time code; without a terminal (the
 deploy) it uses the admin login from .env, passed in by the shell script.
 
-Environment: KC_URL (Keycloak's local admin address), APP_NAME, ENV_ADMIN_USER, ENV_ADMIN_PASSWORD.
+Environment (set by the shell scripts): KC_URL (Keycloak's local admin address), APP_NAME,
+ENV_ADMIN_USER, ENV_ADMIN_PASSWORD.
 """
 
 import getpass
@@ -59,7 +62,7 @@ def sign_in(user: str, password: str, code: str) -> str:
             if exc.code in (400, 401):
                 sys.exit("Keycloak did not accept the admin login (username, password or one-time code)."
                          " After quick wrong tries Keycloak locks the account for a minute: wait, then run"
-                         " make keycloak-security again on the server and type the admin login when asked.")
+                         " the make command again on the server and type the admin login when asked.")
             time.sleep(3)
         except (urllib.error.URLError, ConnectionError, TimeoutError):
             time.sleep(3)
@@ -74,8 +77,17 @@ def update_realm(token: str, realm: str, changes: dict, attributes: dict | None 
     call("PUT", f"/admin/realms/{realm}", token, body=rep)
 
 
-def main() -> None:
-    token = sign_in(*ask_login())
+def set_urls(token: str, domains: list[str]) -> None:
+    """Where Keycloak may send people back after signing in and out, for each site domain."""
+    client = call("GET", "/admin/realms/lens/clients?clientId=lens-web", token)[0]
+    client["redirectUris"] = [f"https://{d}/*" for d in domains]
+    client["webOrigins"] = [f"https://{d}" for d in domains]
+    client.setdefault("attributes", {})["post.logout.redirect.uris"] = "##".join(f"https://{d}/*" for d in domains)
+    call("PUT", f"/admin/realms/lens/clients/{client['id']}", token, body=client)
+    print("lens-web now accepts: " + " ".join(domains))
+
+
+def security(token: str) -> None:
     lockout = {"bruteForceProtected": True, "permanentLockout": False, "waitIncrementSeconds": 60,
                "maxFailureWaitSeconds": 900, "maxDeltaTimeSeconds": 43200}
     # The admin console signs in at the master realm's address: make that the local admin port,
@@ -89,6 +101,16 @@ def main() -> None:
         "displayName": os.environ.get("APP_NAME") or "Lens",
     })
     print("Keycloak security settings applied.")
+
+
+def main() -> None:
+    command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+    if command == "security" and not args:
+        security(sign_in(*ask_login()))
+    elif command == "urls" and args:
+        set_urls(sign_in(*ask_login()), args)
+    else:
+        sys.exit(__doc__)
 
 
 if __name__ == "__main__":

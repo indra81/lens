@@ -16,7 +16,9 @@ services:
       KC_HOSTNAME: http://localhost:8180
       KC_HOSTNAME_ADMIN: http://localhost:8180
       APP_URL: http://localhost:5173
-    ports:
+    # !override: only this port locally, not the server's 127.0.0.1:8081, which stays free for an
+    # SSH tunnel to the server's admin console.
+    ports: !override
       - "8180:8080"
 
   api:

@@ -30,4 +30,4 @@ KC_URL="$(kc_env KC_HOSTNAME_ADMIN)"
 
 KC_URL="$KC_URL" APP_NAME="$(kc_env APP_NAME)" \
 ENV_ADMIN_USER="$(kc_env KC_BOOTSTRAP_ADMIN_USERNAME)" ENV_ADMIN_PASSWORD="$(kc_env KC_BOOTSTRAP_ADMIN_PASSWORD)" \
-  python3 scripts/keycloak_security.py
+  python3 scripts/keycloak_admin.py "${@:-security}"

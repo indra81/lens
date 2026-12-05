@@ -5,29 +5,11 @@
 #
 #   scripts/keycloak-urls.sh aporrhetaesoterika.xyz lens.missiv.online
 #
-# Runs kcadm inside the Keycloak container with the admin login from .env.
+# Asks for the Keycloak admin login like scripts/keycloak-security.sh (username, password,
+# one-time code).
 set -euo pipefail
 [ $# -ge 1 ] || { echo "Usage: $0 <site domain> [more domains...]" >&2; exit 1; }
-cd "$(dirname "$0")/.."
-COMPOSE="docker compose"
-[ -f deploy.env ] && COMPOSE="$COMPOSE --env-file .env --env-file deploy.env"
-
-redirects="" origins="" logout=""
 for d in "$@"; do
   [[ "$d" =~ ^[a-z0-9.-]+$ ]] || { echo "Not a domain: $d" >&2; exit 1; }
-  redirects+="${redirects:+,}\"https://$d/*\""
-  origins+="${origins:+,}\"https://$d\""
-  logout+="${logout:+##}https://$d/*"
 done
-
-$COMPOSE exec -T -e REDIRECTS="[$redirects]" -e ORIGINS="[$origins]" -e LOGOUT="$logout" keycloak sh -c '
-  set -e
-  K=/opt/keycloak/bin/kcadm.sh; C="--config /tmp/kcadm-urls.config"
-  $K config credentials $C --server http://localhost:8080 --realm master \
-     --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"
-  ID=$($K get clients $C -r lens -q clientId=lens-web --fields id --format csv --noquotes)
-  $K update "clients/$ID" $C -r lens -s "redirectUris=$REDIRECTS" -s "webOrigins=$ORIGINS" \
-     -s "attributes.\"post.logout.redirect.uris\"=$LOGOUT"
-  rm -f /tmp/kcadm-urls.config
-'
-echo "lens-web now accepts: $*"
+exec "$(dirname "$0")/keycloak-security.sh" urls "$@"
