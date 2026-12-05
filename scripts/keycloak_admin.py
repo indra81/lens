@@ -92,7 +92,8 @@ def security(token: str) -> None:
                "maxFailureWaitSeconds": 900, "maxDeltaTimeSeconds": 43200}
     # The admin console signs in at the master realm's address: make that the local admin port,
     # so the console works through the SSH tunnel while nginx blocks the master realm.
-    update_realm(token, "master", {**lockout, "failureFactor": 5}, {"frontendUrl": BASE})
+    # That changes who the admin's sign-in token says issued it, which ends the token: so it goes
+    # last, after every other change.
     update_realm(token, "lens", {
         **lockout,
         "failureFactor": 10,
@@ -100,17 +101,24 @@ def security(token: str) -> None:
         "loginTheme": "lens",
         "displayName": os.environ.get("APP_NAME") or "Lens",
     })
+    update_realm(token, "master", {**lockout, "failureFactor": 5})
+    update_realm(token, "master", {}, {"frontendUrl": BASE})
     print("Keycloak security settings applied.")
 
 
 def main() -> None:
     command, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
-    if command == "security" and not args:
-        security(sign_in(*ask_login()))
-    elif command == "urls" and args:
-        set_urls(sign_in(*ask_login()), args)
-    else:
+    if not ((command == "security" and not args) or (command == "urls" and args)):
         sys.exit(__doc__)
+    token = sign_in(*ask_login())
+    try:
+        security(token) if command == "security" else set_urls(token, args)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:300]
+        sys.exit(f"Keycloak refused {exc.url}: HTTP {exc.code} {detail}"
+                 "\nNothing after this step was changed; run the make command again.")
+    except (urllib.error.URLError, TimeoutError) as exc:
+        sys.exit(f"Keycloak did not answer on {BASE}: {exc}")
 
 
 if __name__ == "__main__":
