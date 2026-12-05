@@ -67,18 +67,14 @@ const initials = user.name
 
 <template>
   <v-app>
-    <v-app-bar id="app-bar" height="80" flat>
+    <!-- Wide screens: name, search and account on the first row, the menu tabs on a second row,
+         so a long site name has room. Small screens: one row and a menu drawer. -->
+    <v-app-bar id="app-bar" :height="smAndDown ? 64 : 72" flat>
       <v-app-bar-nav-icon v-if="smAndDown" @click="drawer = !drawer" />
-      <RouterLink to="/" class="brand ml-4 mr-8">
-        <LogoMark :size="40" class="mr-3" />
+      <RouterLink to="/" class="brand" :class="smAndDown ? 'ml-1 mr-2' : 'ml-4 mr-6'">
+        <LogoMark :size="smAndDown ? 32 : 40" class="brand-logo" :class="smAndDown ? 'mr-2' : 'mr-3'" />
         <span class="brand-name">{{ APP_NAME }}</span>
       </RouterLink>
-
-      <v-tabs v-if="!smAndDown" :model-value="activeTab" bg-color="transparent" color="primary" height="80">
-        <v-tab v-for="n in nav" :key="n.to" :value="n.to" :to="n.to" :ripple="false" class="font-weight-bold">
-          {{ n.title }}
-        </v-tab>
-      </v-tabs>
 
       <v-spacer />
       <v-btn v-if="smAndDown" icon="mdi-magnify" variant="text" aria-label="Search" @click="mobileSearch = !mobileSearch" />
@@ -117,8 +113,14 @@ const initials = user.name
         </v-list>
       </v-menu>
 
-      <template v-if="smAndDown && mobileSearch" #extension>
+      <template v-if="!smAndDown || mobileSearch" #extension>
+        <v-tabs v-if="!smAndDown" :model-value="activeTab" bg-color="transparent" color="primary" height="48" class="ml-2">
+          <v-tab v-for="n in nav" :key="n.to" :value="n.to" :to="n.to" :ripple="false" class="font-weight-bold">
+            {{ n.title }}
+          </v-tab>
+        </v-tabs>
         <v-text-field
+          v-else
           v-model="q"
           class="mx-3"
           placeholder="Search what's said, shown or noted…"

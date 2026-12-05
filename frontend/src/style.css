@@ -14,9 +14,17 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 .brand { display: inline-flex; align-items: center; }
 .brand-name {
   font-family: 'Work Sans', sans-serif; font-weight: 900; text-transform: uppercase;
-  letter-spacing: 0.25rem; font-size: 1.35rem;
+  letter-spacing: 0.05rem; font-size: 1.15rem;
 }
 #app-footer .brand-name { font-size: 0.9rem; }
+/* Top bar: the name may wrap; on small screens its size follows the screen width, so a long
+   name stacks into two or three short lines inside the bar instead of pushing the icons out. */
+#app-bar .brand { min-width: 0; flex-shrink: 1; }
+#app-bar .brand-logo { flex-shrink: 0; }
+#app-bar .brand-name { line-height: 1.15; }
+@media (max-width: 959.98px) {
+  #app-bar .brand-name { font-size: clamp(0.72rem, 3.4vw, 1.1rem); letter-spacing: 0.03em; }
+}
 #app-bar .v-tab { letter-spacing: 0.1rem; }
 #app-bar .v-tab::before { display: none; }          /* no hover wash, like the theme */
 /* A full-width line under the bar; the active tab's underline spans the whole tab and sits on it. */

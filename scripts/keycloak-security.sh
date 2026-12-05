@@ -10,10 +10,9 @@
 #     - password policy: at least 10 characters, not the username or email (asked at the next
 #       password change; current passwords keep working)
 #     - brute-force protection: 10 wrong passwords lock the account for a while, growing to 15 min
-#     - the Lens login pages
-#     - every member with the admin role who has no authenticator app yet sets one up at the next
-#       sign-in (not on a local Keycloak); other members can add one themselves (Account & security
-#       in the site's menu)
+#     - the Lens login pages, with the site name from APP_NAME
+#     - two-step sign-in stays optional: members can add an authenticator app themselves
+#       (Account & security in the site's menu). To require it, see README "Security".
 #
 # Logs in with the admin user from .env (KEYCLOAK_ADMIN_USER / KEYCLOAK_ADMIN_PASSWORD).
 set -euo pipefail
@@ -51,16 +50,6 @@ $COMPOSE exec -T keycloak sh -c '
      -s "passwordPolicy=length(10) and notUsername and notEmail" \
      -s bruteForceProtected=true -s permanentLockout=false -s failureFactor=10 \
      -s waitIncrementSeconds=60 -s maxFailureWaitSeconds=900 -s maxDeltaTimeSeconds=43200 \
-     -s loginTheme=lens
-
-  # Local development (Keycloak on http://localhost) keeps test accounts without 2FA.
-  case "$KC_HOSTNAME" in http://localhost*) echo "Local Keycloak: admins not asked for 2FA."; exit 0;; esac
-  for id in $($K get roles/admin/users $C -r lens --fields id --format csv --noquotes); do
-    if ! $K get "users/$id/credentials" $C -r lens --fields type --format csv --noquotes | grep -qx otp; then
-      $K update "users/$id" $C -r lens -s "requiredActions=[\"CONFIGURE_TOTP\"]"
-      echo "Admin $($K get "users/$id" $C -r lens --fields username --format csv --noquotes):" \
-           "sets up an authenticator app at the next sign-in."
-    fi
-  done
+     -s loginTheme=lens -s "displayName=${APP_NAME:-Lens}"
 '
 echo "Keycloak security settings applied."

@@ -183,10 +183,12 @@ What protects the site, and what to do when it gets in the way.
 - **Passwords:** at least 10 characters, not the username or email (asked at the next change).
   10 wrong passwords lock an account for a minute, growing to 15 minutes; it unlocks by itself,
   or in the admin console (Users → the user → turn off "Temporarily locked").
-- **Two-step sign-in:** members with the `admin` role must set up an authenticator app (Google or
-  Microsoft Authenticator, FreeOTP) at their next sign-in. Members can add one themselves:
-  avatar menu → **Account & security** → Signing in. Lost phone: in the admin console, Users →
-  the user → Credentials → delete the OTP entry; they set up a new one at the next sign-in.
+- **Two-step sign-in:** on for the Keycloak admin (master realm). Optional for members: avatar
+  menu → **Account & security** → Signing in → authenticator app. To require it for someone:
+  admin console → realm lens → Users → the user → Required user actions → Configure OTP; for
+  everyone: Authentication → Required actions → Configure OTP → "Set as default action" (new
+  users) plus the per-user step for existing ones. Lost phone: Users → the user → Credentials →
+  delete the OTP entry.
 - **Rate limits** (nginx, per address; over the limit the answer is 429): API 10 a second
   (bursts of 40), videos and screenshots 30 a second, Keycloak pages 5 a second, password and
   code forms 10 a minute, token requests 60 a minute.
@@ -195,8 +197,8 @@ What protects the site, and what to do when it gets in the way.
 - **Headers:** Content-Security-Policy (scripts only from the site), no framing by other sites,
   HSTS, no camera/microphone/location access.
 - The API documentation (`/api/docs`) is only on in local development.
-- `make keycloak-security` applies the Keycloak settings above; the deploy runs it every time.
-  Local Keycloak gets the same settings except the forced two-step sign-in.
+- `make keycloak-security` applies the Keycloak settings above (and the site name on the login
+  pages); the deploy runs it every time.
 
 ### Keycloak admin console
 
