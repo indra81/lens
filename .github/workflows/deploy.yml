@@ -214,7 +214,7 @@ jobs:
           # Keycloak security settings (admin console via tunnel, password policy, 2FA for admins).
           # A failure here leaves the site running, so it warns instead of failing the deploy.
           scripts/keycloak-security.sh \
-            || echo "::warning::Keycloak security settings not applied; see README, Keycloak admin console"
+            || echo "::warning::Keycloak security settings not applied: on the server, run make keycloak-security (asks for the admin login)"
 
       - name: Check the site answers
         env:

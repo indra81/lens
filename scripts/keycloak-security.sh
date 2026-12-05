@@ -14,14 +14,25 @@
 #     - two-step sign-in stays optional: members can add an authenticator app themselves
 #       (Account & security in the site's menu). To require it, see README "Security".
 #
-# Logs in with the admin user from .env (KEYCLOAK_ADMIN_USER / KEYCLOAK_ADMIN_PASSWORD).
+# Run in a terminal, it asks for the Keycloak admin login (Enter keeps the one from .env).
+# Without a terminal (the deploy) it uses KEYCLOAK_ADMIN_USER / KEYCLOAK_ADMIN_PASSWORD from .env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 COMPOSE="docker compose"
 [ -f deploy.env ] && COMPOSE="$COMPOSE --env-file .env --env-file deploy.env"
 
-$COMPOSE exec -T keycloak sh -c '
+admin_user="" admin_password=""
+if [ -t 0 ]; then
+  read -rp "Keycloak admin username (Enter = from .env): " admin_user
+  read -rsp "Keycloak admin password (Enter = from .env): " admin_password; echo
+fi
+
+# The password goes in on stdin, not on a command line other users of the server could see.
+printf '%s\n' "$admin_password" | $COMPOSE exec -T -e ADMIN_USER="$admin_user" keycloak sh -c '
   set -e
+  IFS= read -r ADMIN_PASSWORD || true
+  ADMIN_USER="${ADMIN_USER:-$KC_BOOTSTRAP_ADMIN_USERNAME}"
+  ADMIN_PASSWORD="${ADMIN_PASSWORD:-$KC_BOOTSTRAP_ADMIN_PASSWORD}"
   K=/opt/keycloak/bin/kcadm.sh; CFG=/tmp/kcadm-security.config; C="--config $CFG"
   trap "rm -f $CFG /tmp/kcadm-security.err" EXIT
 
@@ -29,11 +40,11 @@ $COMPOSE exec -T keycloak sh -c '
   ok=""
   for _ in $(seq 1 40); do
     if $K config credentials $C --server http://localhost:8080 --realm master \
-         --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" \
+         --user "$ADMIN_USER" --password "$ADMIN_PASSWORD" \
          >/dev/null 2>/tmp/kcadm-security.err; then ok=1; break; fi
     if grep -q "Invalid user credentials" /tmp/kcadm-security.err; then
-      echo "The admin login in .env (KEYCLOAK_ADMIN_USER / KEYCLOAK_ADMIN_PASSWORD) does not match" \
-           "Keycloak: see README, \"Keycloak admin console\"." >&2
+      echo "Keycloak did not accept the admin username or password. On the server, run" \
+           "make keycloak-security and type the admin login when asked." >&2
       exit 1
     fi
     sleep 3

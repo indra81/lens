@@ -221,12 +221,18 @@ ssh -N -L 8081:localhost:8081 ubuntu@<server>
 
 Then open http://localhost:8081/admin/ and sign in as the Keycloak admin.
 
-`make keycloak-security` (and the deploy) log in with `KEYCLOAK_ADMIN_USER` /
-`KEYCLOAK_ADMIN_PASSWORD` from the GitHub secrets. Keycloak only reads those on its very first
-start, so if the admin password was changed in the console since, the deploy warns "Keycloak
-security settings not applied". Fix: set the GitHub secret `KEYCLOAK_ADMIN_PASSWORD` to the
-password in use and run the deploy again (or `make keycloak-security` on the server after the
-next deploy wrote the new `.env`).
+`make keycloak-security` on the server asks for the Keycloak admin login (Enter uses the one
+from `.env`). The deploy runs it too, with the login from `.env`; Keycloak only reads that on its
+very first start, so if the admin password was changed in the console since, the deploy warns
+"Keycloak security settings not applied". The settings are kept in Keycloak's database, so then
+run it once by hand on the server (again only after the script changes):
+
+```bash
+make keycloak-security
+```
+
+After the deploy that first blocks `/admin`, run it before using the tunnel: it moves the
+console's sign-in to the tunnel address.
 
 ## Changing how videos are tagged
 
