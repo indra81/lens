@@ -23,6 +23,16 @@ def test_signed_url_roundtrip_and_tamper():
     assert not signing.verify(path, int(time.time()) - 1, params["sig"])
 
 
+def test_signed_url_for_a_member():
+    url = signing.sign_path("/api/stream/abc", ttl_s=60, user="member-1")
+    path, query = url.split("?")
+    params = dict(p.split("=") for p in query.split("&"))
+    assert params["u"] == "member-1"
+    assert signing.verify(path, int(params["exp"]), params["sig"], "member-1")
+    assert not signing.verify(path, int(params["exp"]), params["sig"], "member-2")  # u swapped
+    assert not signing.verify(path, int(params["exp"]), params["sig"])              # u dropped
+
+
 def test_parse_episode():
     from app.services import parse_episode
 

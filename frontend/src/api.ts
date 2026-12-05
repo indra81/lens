@@ -176,6 +176,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
+/** One admin action from the audit log. */
+export interface AuditEntry {
+  id: number
+  at: string
+  actor_name: string
+  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, translation.delete
+  target: string | null
+  details: Record<string, unknown>
+}
+
 export const api = {
   videos: (params: { q?: string; tag?: string; offset?: number; standalone?: boolean }) => {
     const qs = new URLSearchParams(
@@ -184,6 +194,7 @@ export const api = {
     return request<{ total: number; items: VideoSummary[] }>('GET', `/api/videos?${qs}`)
   },
   status: () => request<ProcessingStatus>('GET', '/api/admin/status'),
+  audit: () => request<AuditEntry[]>('GET', '/api/admin/audit?limit=100'),
   reprocess: (videoId: string) => request<unknown>('POST', `/api/admin/videos/${videoId}/reprocess`),
   allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
   tagDuplicates: () => request<TagDuplicate[]>('GET', '/api/admin/tags/duplicates'),

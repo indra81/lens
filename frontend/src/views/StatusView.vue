@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type ProcessingStatus } from '../api'
+import { api, type AuditEntry, type ProcessingStatus } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
 const status = ref<ProcessingStatus | null>(null)
+const audit = ref<AuditEntry[]>([])
+const showAudit = ref(false)
 const error = ref('')
 let timer: number | undefined
 
@@ -28,6 +30,7 @@ const STATES = [
 async function load() {
   try {
     status.value = await api.status()
+    audit.value = await api.audit()
     error.value = ''
   } catch (e) {
     error.value = String(e)
@@ -37,6 +40,20 @@ async function load() {
 async function retry(id: string) {
   await api.reprocess(id)
   await load()
+}
+
+const ACTIONS: Record<string, string> = {
+  'note.edit': 'Edited a note',
+  'note.delete': 'Deleted a note',
+  'tag.remove': 'Removed a topic',
+  'tag.merge': 'Merged topics',
+  'tag.distinct': 'Marked topics as different',
+  'video.reprocess': 'Reprocessed a video',
+  'translation.delete': 'Dropped a translation',
+}
+
+function when(iso: string) {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 function since(iso: string) {
@@ -106,6 +123,26 @@ onUnmounted(() => window.clearInterval(timer))
           </template>
         </v-list-item>
       </v-list>
+    </v-card>
+
+    <!-- Who changed other members' notes and topics, merged topics, reprocessed videos -->
+    <v-card variant="flat" border class="mt-4">
+      <v-card-title class="text-subtitle-1 d-flex align-center">
+        Admin actions
+        <v-spacer />
+        <v-btn v-if="audit.length > 5" size="small" variant="text" @click="showAudit = !showAudit">
+          {{ showAudit ? 'Show fewer' : `Show all ${audit.length}` }}
+        </v-btn>
+      </v-card-title>
+      <v-list v-if="audit.length" density="compact" lines="two">
+        <v-list-item
+          v-for="a in showAudit ? audit : audit.slice(0, 5)"
+          :key="a.id"
+          :title="`${ACTIONS[a.action] ?? a.action}: ${a.target ?? ''}`"
+          :subtitle="`${a.actor_name} · ${when(a.at)}${typeof a.details.body === 'string' ? ' · “' + a.details.body.slice(0, 120) + '”' : ''}`"
+        />
+      </v-list>
+      <v-card-text v-else class="text-medium-emphasis">No admin actions yet.</v-card-text>
     </v-card>
   </template>
 </template>

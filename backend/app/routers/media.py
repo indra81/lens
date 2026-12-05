@@ -1,5 +1,6 @@
 """Video streaming (proxied from Google Drive) and screenshot delivery, via signed URLs."""
 
+import logging
 import re
 from pathlib import Path
 from uuid import UUID
@@ -17,6 +18,7 @@ from app.db import engine
 from app.signing import verify
 
 router = APIRouter(prefix="/api", tags=["media"])
+log = logging.getLogger(__name__)
 
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
 # <video id>/<file> or <video id>/frames/<file>; no other folders, so no way out of the media dir.
@@ -32,8 +34,8 @@ def client() -> httpx.AsyncClient:
     return _client
 
 
-def _check_sig(request: Request, exp: int, sig: str) -> None:
-    if not verify(request.url.path, exp, sig):
+def _check_sig(request: Request, exp: int, sig: str, user: str | None = None) -> None:
+    if not verify(request.url.path, exp, sig, user):
         raise HTTPException(403, "Link expired or invalid")
 
 
@@ -47,8 +49,13 @@ def _lookup_drive_file(video_id: UUID):
 
 
 @router.get("/stream/{video_id}")
-async def stream(video_id: UUID, request: Request, exp: int = Query(), sig: str = Query()):
-    _check_sig(request, exp, sig)
+async def stream(video_id: UUID, request: Request, exp: int = Query(), sig: str = Query(),
+                 u: str | None = Query(default=None, max_length=64)):
+    _check_sig(request, exp, sig, u)
+    rng = request.headers.get("range", "")
+    if not rng or rng.startswith("bytes=0-"):  # once per playback, not for every range request
+        log.info("stream %s for member %s from %s", video_id, u or "-",
+                 request.headers.get("x-forwarded-for", request.client.host if request.client else "-"))
     row = await run_in_threadpool(_lookup_drive_file, video_id)
     if not row:
         raise HTTPException(404, "Video not found")

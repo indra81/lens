@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app import audit
 from app.auth import User, require
 from app.db import get_db
 from app.schemas import TagMerge, TagPair
@@ -47,27 +48,30 @@ def processing_status(db: Connection = Depends(get_db), _: User = Depends(requir
 
 
 @router.post("/videos/{video_id}/reprocess")
-def reprocess(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+def reprocess(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
     updated = db.execute(
-        text("UPDATE videos SET status = CASE WHEN status = 'ready' THEN status ELSE 'pending' END, error = NULL, updated_at = now() WHERE id = :id RETURNING id"),
+        text("UPDATE videos SET status = CASE WHEN status = 'ready' THEN status ELSE 'pending' END, error = NULL, updated_at = now() WHERE id = :id RETURNING id, title"),
         {"id": video_id},
     ).first()
     if not updated:
         raise HTTPException(404, "Video not found")
+    audit.record(db, user, "video.reprocess", f"\"{updated.title}\"", video_id=video_id)
     return {"queued": enqueue(db, video_id)}
 
 
 @router.post("/tags/{tag_id}/merge")
-def merge_tag(tag_id: int, body: TagMerge, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+def merge_tag(tag_id: int, body: TagMerge, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
     """Moves every use of `tag_id` onto `into_tag_id`, then deletes `tag_id`. Its name (and names
     merged into it earlier) become aliases, so videos tagged with them later get `into_tag_id`."""
     if tag_id == body.into_tag_id:
         raise HTTPException(422, "Cannot merge a tag into itself")
-    found = db.execute(
-        text("SELECT count(*) FROM tags WHERE id IN (:a, :b)"), {"a": tag_id, "b": body.into_tag_id}
-    ).scalar()
-    if found != 2:
+    names = dict(db.execute(
+        text("SELECT id, name FROM tags WHERE id IN (:a, :b)"), {"a": tag_id, "b": body.into_tag_id}
+    ).all())
+    if len(names) != 2:
         raise HTTPException(404, "Tag not found")
+    audit.record(db, user, "tag.merge", f"\"{names[tag_id]}\" into \"{names[body.into_tag_id]}\"",
+                 tag_id=tag_id, into_tag_id=body.into_tag_id)
     db.execute(
         text(
             """
@@ -129,7 +133,7 @@ def tag_duplicates(
 
 
 @router.post("/tags/distinct", status_code=204)
-def mark_distinct(body: TagPair, db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+def mark_distinct(body: TagPair, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
     """Two look-alike tags are different (e.g. "World War I" and "World War II")."""
     a, b = sorted((body.tag_a, body.tag_b))
     if a == b:
@@ -137,3 +141,20 @@ def mark_distinct(body: TagPair, db: Connection = Depends(get_db), _: User = Dep
     db.execute(
         text("INSERT INTO tag_distinct (tag_a, tag_b) VALUES (:a, :b) ON CONFLICT DO NOTHING"), {"a": a, "b": b}
     )
+    names = dict(db.execute(text("SELECT id, name FROM tags WHERE id IN (:a, :b)"), {"a": a, "b": b}).all())
+    audit.record(db, user, "tag.distinct", f"\"{names.get(a, a)}\" and \"{names.get(b, b)}\" are different",
+                 tag_a=a, tag_b=b)
+
+
+@router.get("/audit")
+def audit_log(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Connection = Depends(get_db),
+    _: User = Depends(require("admin")),
+):
+    """The latest admin actions, newest first."""
+    rows = db.execute(
+        text("SELECT id, at, actor_name, action, target, details FROM admin_audit ORDER BY at DESC LIMIT :limit"),
+        {"limit": limit},
+    ).mappings()
+    return [dict(r) for r in rows]

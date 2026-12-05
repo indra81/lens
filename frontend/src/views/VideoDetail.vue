@@ -172,6 +172,39 @@ async function load() {
   }
 }
 
+// Video links expire after an hour. When the player fails on an expired link, get a new one and
+// carry on from the same spot (at most once a minute, so a broken video doesn't loop).
+let renewedAt = 0
+let lastPos = 0   // last real position (a failed or new link reports 0)
+let lastTick = 0  // when the position last moved, to tell whether it was playing
+
+function onTime() {
+  const t = player.value?.currentTime ?? 0
+  now.value = t
+  if (t > 0) {
+    lastPos = t
+    lastTick = Date.now()
+  }
+}
+
+async function renewStream() {
+  const p = player.value
+  if (!p || Date.now() - renewedAt < 60_000) return
+  renewedAt = Date.now()
+  const at = p.currentTime || lastPos
+  const wasPlaying = Date.now() - lastTick < 3000
+  try {
+    streamUrl.value = (await api.streamUrl(props.id)).url
+    await nextTick()
+    p.addEventListener('loadedmetadata', () => {
+      p.currentTime = at
+      if (wasPlaying) p.play().catch(() => {})
+    }, { once: true })
+  } catch {
+    /* the player keeps showing its own error */
+  }
+}
+
 function seek(t: number) {
   if (!player.value) return
   player.value.currentTime = t
@@ -239,7 +272,8 @@ onUnmounted(() => clearTimeout(pollTimer))
           controls
           preload="metadata"
           class="player"
-          @timeupdate="now = player?.currentTime ?? 0"
+          @timeupdate="onTime"
+          @error="renewStream"
         />
       </div>
 

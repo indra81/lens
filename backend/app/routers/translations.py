@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app import translate
+from app import audit, translate
 from app.auth import User, require
 from app.config import settings
 from app.db import get_db
@@ -127,8 +127,14 @@ def request_translation(video_id: UUID, body: TranslateIn, tasks: BackgroundTask
 
 @router.delete("/{video_id}/translations/{lang}", status_code=204)
 def delete_translation(video_id: UUID, lang: str, db: Connection = Depends(get_db),
-                       _: User = Depends(require("admin"))):
+                       user: User = Depends(require("admin"))):
     """Admin: drop a saved translation (a bad one), so the next request makes it again."""
     _check(lang)
-    db.execute(text("DELETE FROM video_translations WHERE video_id = :id AND lang = :lang"),
-               {"id": video_id, "lang": lang})
+    gone = db.execute(
+        text("DELETE FROM video_translations t USING videos v WHERE v.id = t.video_id"
+             " AND t.video_id = :id AND t.lang = :lang RETURNING t.lang_name, v.title"),
+        {"id": video_id, "lang": lang},
+    ).first()
+    if gone:
+        audit.record(db, user, "translation.delete", f"{gone.lang_name} of \"{gone.title}\"",
+                     video_id=video_id, lang=lang)

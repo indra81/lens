@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.auth import User, require
+from app.config import settings
 from app.db import get_db
 from app.routers.series import episodes
 from app.signing import sign_path
@@ -169,10 +170,10 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
 
 
 @router.get("/{video_id}/stream-url")
-def stream_url(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("member"))):
+def stream_url(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("member"))):
     exists = db.execute(
         text("SELECT 1 FROM videos WHERE id = :id AND removed_at IS NULL"), {"id": video_id}
     ).first()
     if not exists:
         raise HTTPException(404, "Video not found")
-    return {"url": sign_path(f"/api/stream/{video_id}")}
+    return {"url": sign_path(f"/api/stream/{video_id}", settings.stream_url_ttl_s, user=user.sub)}

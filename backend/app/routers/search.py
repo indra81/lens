@@ -7,6 +7,10 @@ a stretch about Vimanas that never uses those words.
 """
 
 import logging
+import threading
+import time
+from collections import defaultdict, deque
+from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
@@ -14,6 +18,7 @@ from sqlalchemy.engine import Connection
 
 from app import embeddings
 from app.auth import User, require
+from app.config import settings
 from app.db import get_db
 from app.signing import sign_path
 
@@ -30,6 +35,27 @@ HEADLINE = "'StartSel=⟦, StopSel=⟧, MaxWords=30, MinWords=10, MaxFragments=1
 
 
 VISIBLE = "v.status = 'ready' AND v.duplicate_of IS NULL AND v.removed_at IS NULL"
+
+# Meaning search turns the query into a vector with the local model, which takes CPU on a small
+# server: repeated queries come from a cache, and each member gets a limited number per minute.
+_recent: dict[str, deque] = defaultdict(deque)
+_recent_lock = threading.Lock()
+
+
+def _check_search_rate(user: User) -> None:
+    now = time.monotonic()
+    with _recent_lock:
+        times = _recent[user.sub]
+        while times and now - times[0] > 60:
+            times.popleft()
+        if len(times) >= settings.semantic_searches_per_minute:
+            raise HTTPException(429, "Too many searches by meaning in a minute; try again shortly.")
+        times.append(now)
+
+
+@lru_cache(maxsize=1024)
+def _query_vector(q: str) -> str:
+    return embeddings.embed_query(q)
 
 
 @router.get("/search")
@@ -111,11 +137,12 @@ def semantic_search(
     q: str = Query(min_length=2, max_length=200),
     limit: int = Query(default=20, ge=1, le=50),
     db: Connection = Depends(get_db),
-    _: User = Depends(require("member")),
+    user: User = Depends(require("member")),
 ):
     """Moments whose meaning is closest to the query, best first."""
+    _check_search_rate(user)
     try:
-        vec = embeddings.embed_query(q.strip())
+        vec = _query_vector(" ".join(q.split()))
     except Exception:  # noqa: BLE001 — the model may fail to load (download, memory)
         log.exception("embedding the query failed")
         raise HTTPException(503, "Semantic search is not available right now")

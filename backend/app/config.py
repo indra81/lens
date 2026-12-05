@@ -13,7 +13,8 @@ class Settings(BaseSettings):
 
     public_base_url: str = "https://aporrhetaesoterika.xyz"
     url_signing_secret: str = "dev-only-change-me"
-    signed_url_ttl_s: int = 6 * 3600
+    signed_url_ttl_s: int = 6 * 3600          # screenshots
+    stream_url_ttl_s: int = 3600              # video links; the player asks for a new one when it expires
 
     # Drive sign-in: the service account key file is used when it exists, else the API key.
     google_service_account_file: str = "/secrets/drive-service-account.json"
@@ -44,6 +45,8 @@ class Settings(BaseSettings):
     # New translations started per 24 hours (each costs Gemini credits). Saved ones are free.
     translations_per_member_per_day: int = 10
     translations_per_day: int = 40
+    # Searches by meaning per member per minute (each one runs the local embedding model).
+    semantic_searches_per_minute: int = 20
     # The API's own documentation pages (/api/docs); on in local development only.
     api_docs: bool = False
 

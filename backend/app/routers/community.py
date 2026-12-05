@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app import audit
 from app.auth import User, require
 from app.db import get_db
 from app.schemas import NoteIn, NoteUpdate, TagIn
@@ -38,17 +39,31 @@ def add_note(video_id: UUID, body: NoteIn, db: Connection = Depends(get_db), use
     return dict(row)
 
 
-def _own_note_or_admin(db: Connection, note_id: int, user: User) -> None:
-    author = db.execute(text("SELECT author_sub FROM notes WHERE id = :id"), {"id": note_id}).scalar()
-    if author is None:
+def _own_note_or_admin(db: Connection, note_id: int, user: User):
+    """The note, if `user` may change it: their own, or any note for admins."""
+    note = db.execute(
+        text("SELECT n.author_sub, n.author_name, n.body, n.video_id, v.title FROM notes n"
+             " JOIN videos v ON v.id = n.video_id WHERE n.id = :id"),
+        {"id": note_id},
+    ).first()
+    if note is None:
         raise HTTPException(404, "Note not found")
-    if author != user.sub and not user.has("admin"):
+    if note.author_sub != user.sub and not user.has("admin"):
         raise HTTPException(403, "You can only change your own notes")
+    return note
+
+
+def _audit_note(db: Connection, user: User, note, action: str, **extra) -> None:
+    """Admins changing someone else's note go in the audit log, with the text as it was."""
+    if note.author_sub != user.sub:
+        audit.record(db, user, action, f"note by {note.author_name} on \"{note.title}\"",
+                     video_id=note.video_id, author=note.author_name, body=note.body, **extra)
 
 
 @router.patch("/notes/{note_id}")
 def edit_note(note_id: int, body: NoteUpdate, db: Connection = Depends(get_db), user: User = Depends(require("member"))):
-    _own_note_or_admin(db, note_id, user)
+    note = _own_note_or_admin(db, note_id, user)
+    _audit_note(db, user, note, "note.edit", new_body=body.body)
     row = db.execute(
         text(
             """
@@ -63,7 +78,8 @@ def edit_note(note_id: int, body: NoteUpdate, db: Connection = Depends(get_db), 
 
 @router.delete("/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_note(note_id: int, db: Connection = Depends(get_db), user: User = Depends(require("member"))):
-    _own_note_or_admin(db, note_id, user)
+    note = _own_note_or_admin(db, note_id, user)
+    _audit_note(db, user, note, "note.delete")
     db.execute(text("DELETE FROM notes WHERE id = :id"), {"id": note_id})
 
 
@@ -125,11 +141,17 @@ def remove_tag(
 ):
     """Members remove member tags they added; admins can remove any tag, including AI tags."""
     row = db.execute(
-        text("SELECT id, created_by FROM video_tags WHERE video_id = :v AND tag_id = :t AND source = :s"),
+        text("SELECT vt.id, vt.created_by, vt.created_by_name, t.name, v.title FROM video_tags vt"
+             " JOIN tags t ON t.id = vt.tag_id JOIN videos v ON v.id = vt.video_id"
+             " WHERE vt.video_id = :v AND vt.tag_id = :t AND vt.source = :s"),
         {"v": video_id, "t": tag_id, "s": source},
     ).first()
     if not row:
         raise HTTPException(404, "Tag not on this video")
-    if not user.has("admin") and (source != "member" or row.created_by != user.sub):
+    own = source == "member" and row.created_by == user.sub
+    if not user.has("admin") and not own:
         raise HTTPException(403, "You can only remove tags you added")
+    if not own:
+        audit.record(db, user, "tag.remove", f"\"{row.name}\" from \"{row.title}\"",
+                     video_id=video_id, tag_id=tag_id, source=source, added_by=row.created_by_name)
     db.execute(text("DELETE FROM video_tags WHERE id = :id"), {"id": row.id})

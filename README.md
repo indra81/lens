@@ -196,6 +196,16 @@ What protects the site, and what to do when it gets in the way.
   and `TRANSLATIONS_PER_DAY` (40) for the whole site per 24 hours. Saved ones are always free.
 - **Headers:** Content-Security-Policy (scripts only from the site), no framing by other sites,
   HSTS, no camera/microphone/location access.
+- **Video links** are signed for the member who opened the video and last an hour
+  (`STREAM_URL_TTL_S`); the player gets a new one by itself when it expires. Each playback is
+  logged with the member's Keycloak id, so a shared link can be traced
+  (`make prod-logs | grep "stream "`). Screenshot links last 6 hours.
+- **Searches by meaning** run the embedding model on the server: at most
+  `SEMANTIC_SEARCHES_PER_MINUTE` (20) per member per minute; repeated queries come from a cache.
+- **Admin actions** (editing or deleting someone else's note, removing topics, merging topics,
+  marking topics as different, reprocessing, dropping translations) are kept in the `admin_audit`
+  table, with the deleted text, and listed on the Processing page.
+- The API refuses to start on the public site without its own `URL_SIGNING_SECRET`.
 - The API documentation (`/api/docs`) is only on in local development.
 - `make keycloak-security` applies the Keycloak settings above (and the site name on the login
   pages); the deploy runs it every time.
