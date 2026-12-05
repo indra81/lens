@@ -2,6 +2,8 @@
 certbot/
 node_modules/
 dist/
+# The built login pages are deployed from git (make login-theme-build).
+!keycloak/themes/lens/login/resources/dist/
 __pycache__/
 *.pyc
 .venv/

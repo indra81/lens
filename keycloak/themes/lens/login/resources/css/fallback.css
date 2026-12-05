@@ -1,0 +1,17 @@
+/* Before the Vue app takes over (or without JavaScript): a plain card over the picture. */
+html, body { margin: 0; min-height: 100%; }
+body { font-family: 'PT Sans', system-ui, sans-serif; background: #050b1f; }
+.lens-fallback {
+  min-height: 100vh; display: flex; align-items: center; justify-content: flex-end; padding: 48px 7vw;
+  box-sizing: border-box; background: #050b1f url('../img/background.jpg') 75% 30% / cover no-repeat;
+}
+.lens-fallback-card { width: 100%; max-width: 460px; background: #fff; padding: 36px; box-sizing: border-box; }
+.lens-fallback-brand { font-weight: 900; letter-spacing: 0.25rem; text-transform: uppercase; margin: 0 0 24px; }
+.lens-fallback h1 { font-size: 1.4rem; text-transform: uppercase; letter-spacing: 0.15rem; margin: 0 0 20px; }
+.lens-native { display: flex; flex-direction: column; gap: 8px; }
+.lens-native input[type=text], .lens-native input[type=password] { padding: 10px; font: inherit; border: 1px solid #999; }
+.lens-native input[type=submit] { margin-top: 12px; padding: 12px; font: inherit; font-weight: 700; color: #fff; background: #1976d2; border: 0; cursor: pointer; }
+#kc-part-message { padding: 10px 12px; margin-bottom: 16px; background: #fdecea; }
+/* Hidden until a page uses it: the Vue app reads these attributes. */
+[data-lens-page] { display: none; }
+@media (max-width: 959px) { .lens-fallback { justify-content: center; padding: 24px 16px; } }

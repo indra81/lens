@@ -10,7 +10,7 @@ SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
 .PHONY: help up down restart logs ps frontend frontend-install test psql migrate shell \
-        prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status
+        prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status login-theme-build login-theme-use
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -38,6 +38,15 @@ retag: ## Summary and tags again for every analysed video, from stored data (no 
 
 dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file them]
 	@docker compose exec api python -m app.cli dynasty-tags $(ARGS)
+
+login-theme-build: ## Build the Keycloak login pages (frontend/src/keycloak -> keycloak/themes/lens); commit the result
+	cd frontend && npm run build:keycloak
+
+login-theme-use: ## Keycloak: show the Lens login pages for the lens realm (once per server; Keycloak admin login from .env)
+	@docker compose exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config \
+	  --server http://localhost:8080 --realm master --user "$$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$$KC_BOOTSTRAP_ADMIN_PASSWORD" \
+	  && /opt/keycloak/bin/kcadm.sh update realms/lens --config /tmp/kcadm.config -s loginTheme=lens \
+	  && rm -f /tmp/kcadm.config && echo "The lens realm now uses the Lens login theme."'
 
 worker-stop: ## Pause video processing and Drive syncs (finishes the current video first)
 	docker compose stop -t 600 worker

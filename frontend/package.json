@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:keycloak": "vue-tsc --noEmit && vite build --config vite.keycloak.config.ts"
   },
   "dependencies": {
     "@fontsource/pt-sans": "5.1.1",

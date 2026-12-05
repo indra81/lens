@@ -260,6 +260,27 @@ sits in the same Postgres container and volume as `lens`. On the first start it 
 `keycloak/realm-lens.json` and creates the admin user from `KEYCLOAK_ADMIN_*`. After that the
 database is the only copy, so it is in the nightly backup together with `lens`.
 
+## Login pages (Keycloak theme)
+
+The sign-in pages use the `lens` Keycloak theme in `keycloak/themes/lens`: the Lens look
+(Vuetify, the same colours, fonts and logo as the site) on a card over Michelangelo's
+*The Creation of Adam* (public domain), placed so the two hands stay in view. Started from
+[tharinduRE/keycloak-custom-theme](https://github.com/tharinduRE/keycloak-custom-theme) (MIT).
+
+- Sign in, forgot password and update password are drawn with Vuetify by a small Vue app in
+  `frontend/src/keycloak`. Every other Keycloak page (logout, errors, expired links) keeps its
+  own form, shown in the same card.
+- The templates (`*.ftl`) render plain HTML that also works without JavaScript; the app reads it
+  and takes over. Texts come from Keycloak, so its translations still apply.
+- After changing `frontend/src/keycloak`, run `make login-theme-build` and commit the result in
+  `keycloak/themes/lens/login/resources/dist` (the server uses the files from git, no build there).
+- Locally Keycloak runs in dev mode, so a page reload shows changes. On the server the deploy
+  copies the theme and restarts Keycloak when it changed (a few seconds without sign-in).
+- New installs get the theme from `realm-lens.json`. An existing realm needs it set once:
+  `make login-theme-use` (or Keycloak admin → realm `lens` → Realm settings → Themes → Login theme).
+- Other picture: replace `keycloak/themes/lens/login/resources/img/background.jpg` and adjust
+  `background-position` in `frontend/src/keycloak/login.css`.
+
 ## Backups
 
 Every night `scripts/backup.sh` dumps both databases (`lens` and `keycloak`, one right after

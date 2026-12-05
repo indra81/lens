@@ -181,10 +181,17 @@ jobs:
       - name: Copy configuration
         # Only what the containers mount; certificates stay on the server.
         run: |
+          theme_sum() { (cd "$APP_DIR" && find keycloak/themes -type f -exec md5sum {} + 2>/dev/null | sort | md5sum); }
+          before=$(theme_sum)
           rsync -a --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
             scripts/backup.sh scripts/restore.sh \
             "$APP_DIR/"
+          # The login theme as a whole, so files removed from it go on the server too.
+          mkdir -p "$APP_DIR/keycloak/themes"
+          rsync -a --delete keycloak/themes/ "$APP_DIR/keycloak/themes/"
+          # Keycloak caches its themes: restart it after the next step when the login pages changed.
+          [ "$before" = "$(theme_sum)" ] || touch "$RUNNER_TEMP/keycloak-theme-changed"
 
       - name: Pull images and restart
         env:
@@ -199,6 +206,10 @@ jobs:
           cd "$APP_DIR"
           docker compose --env-file .env --env-file deploy.env pull api worker nginx
           docker compose --env-file .env --env-file deploy.env up -d --remove-orphans
+          if [ -f "$RUNNER_TEMP/keycloak-theme-changed" ]; then
+            echo "Login theme changed: restarting Keycloak"
+            docker compose --env-file .env --env-file deploy.env restart keycloak
+          fi
 
       - name: Check the site answers
         env:

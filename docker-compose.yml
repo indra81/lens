@@ -63,6 +63,7 @@ services:
       LENS_INGEST_CLIENT_SECRET: ${LENS_INGEST_CLIENT_SECRET}
     volumes:
       - ./keycloak/realm-lens.json:/opt/keycloak/data/import/realm-lens.json:ro
+      - ./keycloak/themes/lens:/opt/keycloak/themes/lens:ro  # login pages in the Lens look
     depends_on:
       db:
         condition: service_healthy

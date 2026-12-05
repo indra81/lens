@@ -1,0 +1,74 @@
+/* The login pages: the picture fills the screen, the card sits on the right so the two hands stay
+   in view. Colours, fonts and the square look come from the app (theme.ts, style.css). */
+.lens-login { background: #050b1f !important; }
+.lens-bg {
+  position: fixed; inset: 0;
+  /* Shifted left so both hands and God's face stay clear of the card on the right. */
+  background: #050b1f 75% 30% / cover no-repeat;
+}
+/* Darkens the right side a little, behind the card, and the bottom for the credit line. */
+.lens-scrim {
+  position: fixed; inset: 0;
+  background:
+    linear-gradient(90deg, rgba(5, 11, 31, 0) 45%, rgba(5, 11, 31, 0.55) 100%),
+    linear-gradient(0deg, rgba(5, 11, 31, 0.45) 0, rgba(5, 11, 31, 0) 18%);
+}
+.lens-main {
+  position: relative; min-height: 100vh;
+  display: flex; align-items: center; justify-content: flex-end;
+  padding: 48px 7vw !important;
+}
+.lens-card {
+  width: 100%; max-width: 460px; padding: 40px 40px 36px;
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: blur(6px);
+}
+.lens-link { color: #1976d2; font-weight: 700; }
+.lens-link:hover { text-decoration: underline; }
+.lens-credit {
+  position: fixed; left: 20px; bottom: 14px;
+  color: rgba(255, 255, 255, 0.82); font-size: 0.75rem; letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.lens-credit:hover { color: #fff; text-decoration: underline; }
+
+@media (max-width: 959px) {
+  .lens-main { justify-content: center; padding: 32px 16px 56px !important; }
+  .lens-scrim { background: rgba(5, 11, 31, 0.35); }
+  .lens-bg { background-position: 40% 30%; }  /* the hands, behind the centred card */
+}
+@media (max-width: 480px) {
+  .lens-card { padding: 28px 22px 24px; }
+}
+
+/* ---- Keycloak's own forms on the other pages (logout, error, info, codes...), made to match ---- */
+.kc-server { font-size: 1rem; }
+.kc-server p { margin-bottom: 1rem; }
+.kc-server a:not(.pf-v5-c-button) { color: #1976d2; font-weight: 700; }
+.kc-server a:not(.pf-v5-c-button):hover { text-decoration: underline; }
+.kc-server form, .kc-server .pf-v5-c-form { display: flex; flex-direction: column; gap: 16px; }
+.kc-server label, .kc-server .pf-v5-c-form__label-text { display: block; font-size: 0.85rem; font-weight: 700; margin-bottom: 4px; }
+.kc-server input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]),
+.kc-server select, .kc-server textarea {
+  width: 100%; min-height: 44px; padding: 8px 12px; font: inherit; color: inherit;
+  background: #fff; border: 1px solid rgba(0, 0, 0, 0.38); outline: none;
+}
+.kc-server input:focus, .kc-server select:focus, .kc-server textarea:focus { border: 2px solid #1976d2; padding: 7px 11px; }
+.kc-server input[type=checkbox] { accent-color: #1976d2; width: 18px; height: 18px; margin-right: 8px; vertical-align: middle; }
+.kc-server .pf-v5-c-button, .kc-server input[type=submit], .kc-server button[type=submit] {
+  display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: 44px;
+  padding: 0 20px; font: inherit; font-weight: 700; letter-spacing: 0.0892857143em; text-transform: uppercase;
+  font-size: 0.95rem; border: 1px solid transparent; cursor: pointer; color: #1976d2; background: transparent;
+}
+.kc-server .pf-v5-c-button.pf-m-primary, .kc-server input[type=submit], .kc-server button[type=submit].pf-m-primary {
+  color: #fff; background: #1976d2;
+}
+.kc-server .pf-v5-c-button.pf-m-primary:hover, .kc-server input[type=submit]:hover { background: #1565c0; }
+.kc-server .pf-v5-c-button.pf-m-secondary { border-color: #1976d2; }
+.kc-server .pf-v5-c-button.pf-m-control { width: auto; min-height: 0; padding: 0 8px; }
+.kc-server .pf-v5-c-form__actions { display: flex; flex-direction: column; gap: 8px; }
+.kc-server .pf-m-error, .kc-server .kc-feedback-text { color: #b00020; font-size: 0.85rem; }
+.kc-server .pf-v5-c-input-group { display: flex; }
+.kc-server .pf-v5-c-input-group__item.pf-m-fill { flex: 1; }
+.kc-server .fas, .kc-server .fa { display: none; }  /* PatternFly's icon font isn't loaded */
+.kc-server ul { padding-left: 1.2rem; margin-bottom: 1rem; }
