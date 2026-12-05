@@ -7,11 +7,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://lens:lens@localhost:5432/lens"
 
     # Keycloak: tokens carry the public issuer URL; keys are fetched over the internal network.
-    keycloak_issuer: str = "https://auth.missiv.online/realms/lens"
+    keycloak_issuer: str = "https://auth.aporrhetaesoterika.xyz/realms/lens"
     keycloak_jwks_url: str = "http://keycloak:8080/realms/lens/protocol/openid-connect/certs"
     allowed_clients: tuple[str, ...] = ("lens-web", "lens-ingest")
 
-    public_base_url: str = "https://lens.missiv.online"
+    public_base_url: str = "https://aporrhetaesoterika.xyz"
     url_signing_secret: str = "dev-only-change-me"
     signed_url_ttl_s: int = 6 * 3600
 

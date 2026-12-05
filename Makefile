@@ -10,7 +10,7 @@ SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
 .PHONY: help up down restart logs ps frontend frontend-install test psql migrate shell \
-        prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status login-theme-build login-theme-use
+        prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status login-theme-build login-theme-use cert-add keycloak-urls
 
 help: ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -142,11 +142,24 @@ import-data: ## Server: replace the lens database and media with backups/ from e
 	$(PROD) run --rm --no-deps -T --user root api tar -C /data/media -xf - < backups/media.tar
 	$(PROD) start api worker
 
-cert: ## Server: first-time TLS certificate (port 80 must be free; EMAIL=you@example.com)
+# The domains from .env (APP_DOMAIN, AUTH_DOMAIN), for the certificate commands.
+ENV_DOMAINS = $(shell sed -nE 's/^(APP|AUTH)_DOMAIN=//p' .env 2>/dev/null)
+
+cert: ## Server: first-time TLS certificate for the .env domains (port 80 must be free; EMAIL=you@example.com)
 	@[ -n "$(EMAIL)" ] || (echo "Usage: make cert EMAIL=you@example.com" && exit 1)
 	docker run --rm -p 80:80 -v "$(CURDIR)/certbot/conf:/etc/letsencrypt" certbot/certbot:v3.0.1 \
-	  certonly --standalone -d lens.missiv.online -d auth.missiv.online \
+	  certonly --standalone $(foreach d,$(ENV_DOMAINS),-d $(d)) \
 	  --email "$(EMAIL)" --agree-tos --no-eff-email
+
+cert-add: ## Server: certificate for other domains while the site keeps running (DOMAINS="site auth.site old...")
+	@[ -n "$(DOMAINS)" ] || (echo 'Usage: make cert-add DOMAINS="example.com auth.example.com"' && exit 1)
+	$(PROD) --profile certbot run --rm --entrypoint certbot certbot certonly --webroot -w /var/www/certbot \
+	  --cert-name $(firstword $(DOMAINS)) $(foreach d,$(DOMAINS),-d $(d)) --non-interactive --agree-tos \
+	  $(if $(EMAIL),--email "$(EMAIL)" --no-eff-email,--register-unsafely-without-email)
+
+keycloak-urls: ## Server: web addresses Keycloak sends people back to (DOMAINS="new.site old.site")
+	@[ -n "$(DOMAINS)" ] || (echo 'Usage: make keycloak-urls DOMAINS="example.com old.example.com"' && exit 1)
+	scripts/keycloak-urls.sh $(DOMAINS)
 
 renew: ## Server: renew certificates and reload nginx (used by cron)
 	$(PROD) --profile certbot run --rm certbot && $(PROD) exec nginx nginx -s reload

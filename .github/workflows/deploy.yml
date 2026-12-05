@@ -121,6 +121,7 @@ jobs:
           APP_NAME: ${{ vars.APP_NAME }}
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
           AUTH_DOMAIN: ${{ vars.AUTH_DOMAIN }}
+          OLD_DOMAINS: ${{ vars.OLD_DOMAINS }}
           POSTGRES_USER: ${{ vars.POSTGRES_USER }}
           KEYCLOAK_ADMIN_USER: ${{ vars.KEYCLOAK_ADMIN_USER }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
@@ -144,7 +145,7 @@ jobs:
           required="APP_DOMAIN AUTH_DOMAIN POSTGRES_USER POSTGRES_PASSWORD KEYCLOAK_DB_PASSWORD
                     KEYCLOAK_ADMIN_USER KEYCLOAK_ADMIN_PASSWORD LENS_INGEST_CLIENT_SECRET
                     URL_SIGNING_SECRET GEMINI_API_KEY"
-          optional="APP_NAME GEMINI_MODEL DRIVE_ROOT_FOLDER_ID
+          optional="APP_NAME OLD_DOMAINS GEMINI_MODEL DRIVE_ROOT_FOLDER_ID
                     DRIVE_SYNC_MINUTES GOOGLE_DRIVE_API_KEY ACOUSTID_API_KEY
                     BACKUP_S3_BUCKET ALERT_EMAIL_TO GMAIL_SENDER"
           missing=""
@@ -185,7 +186,7 @@ jobs:
           before=$(theme_sum)
           rsync -a --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
-            scripts/backup.sh scripts/restore.sh \
+            scripts/backup.sh scripts/restore.sh scripts/keycloak-urls.sh \
             "$APP_DIR/"
           # The login theme as a whole, so files removed from it go on the server too.
           mkdir -p "$APP_DIR/keycloak/themes"

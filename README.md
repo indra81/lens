@@ -11,7 +11,7 @@ Telegram channel ─► EC2 script ─► Google Drive ─► POST /api/ingest �
                        Postgres + pgvector ◄── worker: ffmpeg · Gemini · Chromaprint · embeddings
                                                                           │
      browser ─► nginx ─► Vue app ──► FastAPI ──► streams video from Google Drive
-                  └────► Keycloak (auth.missiv.online)
+                  └────► Keycloak (auth.aporrhetaesoterika.xyz)
 ```
 
 | Part | Tech | Where |
@@ -63,7 +63,7 @@ sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapf
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-**2. DNS.** A records for `lens.missiv.online` and `auth.missiv.online` → the server's
+**2. DNS.** A records for `aporrhetaesoterika.xyz` and `auth.aporrhetaesoterika.xyz` → the server's
 Elastic IP. Open ports 80 and 443 in the instance's security group.
 
 **3. Folder and the `deploy` user.** Lens runs as its own Linux user, `deploy`, separate from
@@ -95,7 +95,7 @@ The Videos folder is shared with the service account's email as Viewer, so it ca
 
 ```bash
 docker run --rm -p 80:80 -v "$PWD/certbot/conf:/etc/letsencrypt" certbot/certbot:v3.0.1 \
-  certonly --standalone -d lens.missiv.online -d auth.missiv.online \
+  certonly --standalone -d aporrhetaesoterika.xyz -d auth.aporrhetaesoterika.xyz \
   --email <your-email> --agree-tos --no-eff-email
 ```
 
@@ -109,7 +109,7 @@ Renewal, via `crontab -e` as `deploy`:
 `make release VERSION=v1.0.0`; the server gets its `.env`, pulls the new images and restarts.
 Logs: `make prod-logs`.
 
-**6. Keycloak.** Sign in at https://auth.missiv.online/admin with the admin user from `.env`.
+**6. Keycloak.** Sign in at https://auth.aporrhetaesoterika.xyz/admin with the admin user from `.env`.
 In realm **lens**: create the members' accounts (Users → Add user → Credentials), and give
 yourself the `admin` role. The realm file is only imported on the very first start; later
 changes are made in the console.
@@ -138,8 +138,8 @@ the same `drive_file_id` twice does nothing the second time.
 ```python
 import requests
 
-KEYCLOAK_TOKEN_URL = "https://auth.missiv.online/realms/lens/protocol/openid-connect/token"
-LENS_INGEST_URL = "https://lens.missiv.online/api/ingest"
+KEYCLOAK_TOKEN_URL = "https://auth.aporrhetaesoterika.xyz/realms/lens/protocol/openid-connect/token"
+LENS_INGEST_URL = "https://aporrhetaesoterika.xyz/api/ingest"
 
 def register_with_lens(drive_file: dict, telegram_message_id: int, channel: str, posted_at: str):
     token = requests.post(KEYCLOAK_TOKEN_URL, data={
@@ -259,6 +259,26 @@ everything (users, passwords, roles, realm settings) in its own `keycloak` datab
 sits in the same Postgres container and volume as `lens`. On the first start it imports
 `keycloak/realm-lens.json` and creates the admin user from `KEYCLOAK_ADMIN_*`. After that the
 database is the only copy, so it is in the nightly backup together with `lens`.
+
+## Moving to another domain
+
+The domains come from the GitHub variables `APP_DOMAIN` and `AUTH_DOMAIN`. To move, in order:
+
+1. DNS: A records for the new site and auth names → the server's Elastic IP. Wait until they resolve.
+2. On the server, one certificate for new and old names (it is stored under the first name,
+   which must be the new `APP_DOMAIN`):
+   `make cert-add DOMAINS="new.example new-auth.example old.example old-auth.example"`
+3. On the server, let Keycloak accept sign-ins from both sites:
+   `make keycloak-urls DOMAINS="new.example old.example"`
+4. GitHub variables: new `APP_DOMAIN` and `AUTH_DOMAIN`, and `OLD_DOMAINS` = the old names
+   (space separated). nginx then sends the old names to the new ones with a 301.
+5. Release. The frontend is rebuilt with the new Keycloak address and Keycloak restarts with its
+   new hostname; everyone signs in once more.
+6. Update the two URLs in the Telegram/Drive script (see above).
+
+Later, to drop the old names: `make keycloak-urls DOMAINS="new.example"`, clear `OLD_DOMAINS`,
+and run `make cert-add` again with only the new names, so renewal does not fail on old names
+that no longer point here.
 
 ## Login pages (Keycloak theme)
 

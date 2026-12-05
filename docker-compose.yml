@@ -124,6 +124,8 @@ services:
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
       AUTH_DOMAIN: ${AUTH_DOMAIN}
+      # Previous domains, forwarded to the new ones (space-separated). The default matches nothing.
+      OLD_DOMAINS: ${OLD_DOMAINS:-old-domains.invalid}
     ports:
       - "80:80"
       - "443:443"

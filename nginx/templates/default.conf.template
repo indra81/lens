@@ -1,5 +1,5 @@
-# Rendered by the nginx image's envsubst step: only ${APP_DOMAIN} and ${AUTH_DOMAIN}
-# are replaced; nginx's own $variables are left alone.
+# Rendered by the nginx image's envsubst step: only ${APP_DOMAIN}, ${AUTH_DOMAIN} and
+# ${OLD_DOMAINS} are replaced; nginx's own $variables are left alone.
 
 # ---- HTTP: Let's Encrypt challenges + redirect to HTTPS -------------------
 server {
@@ -86,4 +86,30 @@ server {
     # Keycloak's health/metrics endpoints stay internal
     location /health { return 404; }
     location /metrics { return 404; }
+}
+
+# ---- Old domains (OLD_DOMAINS, after a move): forward to the new ones ---------
+# auth.<old> goes to AUTH_DOMAIN, anything else to APP_DOMAIN, keeping the path. The certificate
+# must include these names (make cert-add). Without OLD_DOMAINS this matches nothing.
+map $host $lens_new_host {
+    default    ${APP_DOMAIN};
+    ~^auth\.   ${AUTH_DOMAIN};
+}
+
+server {
+    listen 80;
+    listen 443 ssl;
+    http2 on;
+    server_name ${OLD_DOMAINS};
+
+    ssl_certificate     /etc/letsencrypt/live/${APP_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${APP_DOMAIN}/privkey.pem;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$lens_new_host$request_uri;
+    }
 }
