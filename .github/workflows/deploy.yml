@@ -186,7 +186,7 @@ jobs:
           before=$(theme_sum)
           rsync -a --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
-            scripts/backup.sh scripts/restore.sh scripts/keycloak-urls.sh \
+            scripts/backup.sh scripts/restore.sh scripts/keycloak-urls.sh scripts/keycloak-security.sh \
             "$APP_DIR/"
           # The login theme as a whole, so files removed from it go on the server too.
           mkdir -p "$APP_DIR/keycloak/themes"
@@ -211,6 +211,10 @@ jobs:
             echo "Login theme changed: restarting Keycloak"
             docker compose --env-file .env --env-file deploy.env restart keycloak
           fi
+          # Keycloak security settings (admin console via tunnel, password policy, 2FA for admins).
+          # A failure here leaves the site running, so it warns instead of failing the deploy.
+          scripts/keycloak-security.sh \
+            || echo "::warning::Keycloak security settings not applied; see README, Keycloak admin console"
 
       - name: Check the site answers
         env:

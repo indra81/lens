@@ -9,7 +9,8 @@
 set -euo pipefail
 [ $# -ge 1 ] || { echo "Usage: $0 <site domain> [more domains...]" >&2; exit 1; }
 cd "$(dirname "$0")/.."
-COMPOSE="docker compose $( [ -f deploy.env ] && echo --env-file .env --env-file deploy.env )"
+COMPOSE="docker compose"
+[ -f deploy.env ] && COMPOSE="$COMPOSE --env-file .env --env-file deploy.env"
 
 redirects="" origins="" logout=""
 for d in "$@"; do

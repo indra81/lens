@@ -1,5 +1,6 @@
 """Keycloak access-token validation and role checks."""
 
+import logging
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -10,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import settings
 
 bearer = HTTPBearer(auto_error=False)
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,9 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer)) -
     try:
         claims = decode_token(creds.credentials)
     except jwt.PyJWTError as exc:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Invalid token: {exc}") from exc
+        # The reason goes to the log only, not to the caller.
+        log.info("rejected token: %s", exc)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in") from exc
     name = claims.get("name") or claims.get("preferred_username") or "Member"
     roles = frozenset(claims.get("realm_access", {}).get("roles", []))
     return User(sub=claims["sub"], name=name, roles=roles)

@@ -52,6 +52,11 @@ function signOut() {
   keycloak.logout({ redirectUri: window.location.origin })
 }
 
+/** Keycloak's account page: password, authenticator app (two-step sign-in), signed-in devices. */
+function openAccount() {
+  keycloak.accountManagement()
+}
+
 const initials = user.name
   .split(/\s+/)
   .map((w) => w[0])
@@ -107,6 +112,7 @@ const initials = user.name
         <v-list density="compact" min-width="200">
           <v-list-item :title="user.name" :subtitle="user.isAdmin ? 'Admin' : 'Member'" />
           <v-divider />
+          <v-list-item prepend-icon="mdi-shield-account-outline" title="Account & security" @click="openAccount" />
           <v-list-item prepend-icon="mdi-logout" title="Sign out" @click="signOut" />
         </v-list>
       </v-menu>

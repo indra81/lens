@@ -14,6 +14,7 @@ services:
     command: ["start-dev", "--import-realm"]
     environment:
       KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_ADMIN: http://localhost:8180
       APP_URL: http://localhost:5173
     ports:
       - "8180:8080"
@@ -24,6 +25,7 @@ services:
       KEYCLOAK_ISSUER: http://localhost:8180/realms/lens
       PUBLIC_BASE_URL: http://localhost:5173
       MEDIA_VIA_NGINX: "false"
+      API_DOCS: "true"
     volumes:
       - ./backend:/srv
     ports:

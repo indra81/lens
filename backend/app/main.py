@@ -5,7 +5,12 @@ from app.config import settings
 from app.db import engine
 from app.routers import admin, community, connections, ingest, media, music, search, series, timeline, translations, videos
 
-app = FastAPI(title=f"{settings.app_name} API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app = FastAPI(
+    title=f"{settings.app_name} API",
+    docs_url="/api/docs" if settings.api_docs else None,
+    openapi_url="/api/openapi.json" if settings.api_docs else None,
+    redoc_url=None,
+)
 
 for r in (ingest.router, videos.router, media.router, community.router, search.router, series.router, admin.router,
           connections.router, music.router, timeline.router, translations.router):

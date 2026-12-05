@@ -9,7 +9,7 @@ PROD    := docker compose $(if $(wildcard deploy.env),--env-file .env --env-file
 SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
-.PHONY: help up down restart logs ps frontend frontend-install test psql migrate shell \
+.PHONY: keycloak-security help up down restart logs ps frontend frontend-install test psql migrate shell \
         prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status login-theme-build login-theme-use cert-add keycloak-urls
 
 help: ## List the commands
@@ -42,11 +42,10 @@ dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file 
 login-theme-build: ## Build the Keycloak login pages (frontend/src/keycloak -> keycloak/themes/lens); commit the result
 	cd frontend && npm run build:keycloak
 
-login-theme-use: ## Keycloak: show the Lens login pages for the lens realm (once per server; Keycloak admin login from .env)
-	@docker compose exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config \
-	  --server http://localhost:8080 --realm master --user "$$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$$KC_BOOTSTRAP_ADMIN_PASSWORD" \
-	  && /opt/keycloak/bin/kcadm.sh update realms/lens --config /tmp/kcadm.config -s loginTheme=lens \
-	  && rm -f /tmp/kcadm.config && echo "The lens realm now uses the Lens login theme."'
+keycloak-security: ## Keycloak: admin console via tunnel only, password policy, brute-force limits, 2FA for admins, login theme
+	scripts/keycloak-security.sh
+
+login-theme-use: keycloak-security ## Keycloak: show the Lens login pages (part of keycloak-security)
 
 worker-stop: ## Pause video processing and Drive syncs (finishes the current video first)
 	docker compose stop -t 600 worker

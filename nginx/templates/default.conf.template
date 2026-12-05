@@ -1,6 +1,18 @@
 # Rendered by the nginx image's envsubst step: only ${APP_DOMAIN}, ${AUTH_DOMAIN} and
 # ${OLD_DOMAINS} are replaced; nginx's own $variables are left alone.
 
+# ---- Rate limits (per visitor address) ---------------------------------------
+# Over the limit nginx answers 429. Note: behind a proxy such as Cloudflare these would count the
+# proxy's address; switch to the real visitor address (real_ip module) before adding one.
+limit_req_zone $binary_remote_addr zone=api:10m      rate=10r/s;   # API calls
+limit_req_zone $binary_remote_addr zone=media:10m    rate=30r/s;   # video and screenshot bytes
+limit_req_zone $binary_remote_addr zone=kc_pages:10m rate=5r/s;    # Keycloak pages
+limit_req_zone $binary_remote_addr zone=kc_forms:10m rate=10r/m;   # password and code forms
+limit_req_zone $binary_remote_addr zone=kc_token:10m rate=60r/m;   # token requests
+limit_req_status 429;
+
+server_tokens off;
+
 # ---- HTTP: Let's Encrypt challenges + redirect to HTTPS -------------------
 server {
     listen 80;
@@ -24,28 +36,42 @@ server {
     ssl_certificate     /etc/letsencrypt/live/${APP_DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${APP_DOMAIN}/privkey.pem;
 
+    # A location with its own add_header loses these, so locations below use `expires` only.
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options DENY always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    # Scripts only from this site; styles may be inline (Vuetify writes its theme as a <style>);
+    # the only other host is Keycloak, for sign-in and token refresh.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://${AUTH_DOMAIN}; frame-src https://${AUTH_DOMAIN}; frame-ancestors 'none'; form-action 'self' https://${AUTH_DOMAIN}; base-uri 'self'; object-src 'none'" always;
 
     client_max_body_size 1m;
 
     root /usr/share/nginx/html;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
 
     location / {
         try_files $uri $uri/ /index.html;
     }
 
     location /assets/ {
-        expires 1y;
-        add_header Cache-Control "public, immutable";
+        expires 1y;   # file names carry a content hash
     }
 
     location /api/ {
+        limit_req zone=api burst=40 nodelay;
         proxy_pass http://api:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }
+
+    # Video streaming and screenshots: signed links, many requests per page, so a wider limit.
+    location ~ ^/api/(stream|media)/ {
+        limit_req zone=media burst=200 nodelay;
+        proxy_pass http://api:8000;
         # Video streaming: pass bytes through as they arrive
         proxy_buffering off;
         proxy_request_buffering off;
@@ -70,18 +96,42 @@ server {
     ssl_certificate     /etc/letsencrypt/live/${APP_DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${APP_DOMAIN}/privkey.pem;
 
-    add_header Strict-Transport-Security "max-age=31536000" always;
+    # Keycloak sends its own HSTS, frame and content-security headers; these add the rest.
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+
+    client_max_body_size 64k;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Port 443;
+    proxy_buffer_size 128k;
+    proxy_buffers 4 256k;
 
     location / {
+        limit_req zone=kc_pages burst=40 nodelay;
         proxy_pass http://keycloak:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port 443;
-        proxy_buffer_size 128k;
-        proxy_buffers 4 256k;
     }
+
+    # Password, code and reset forms: a few tries a minute per address.
+    location ~ ^/realms/[^/]+/login-actions/ {
+        limit_req zone=kc_forms burst=10 nodelay;
+        proxy_pass http://keycloak:8080;
+    }
+
+    # Token requests: the site refreshes every few minutes, the Telegram script once per video.
+    location ~ ^/realms/[^/]+/protocol/openid-connect/token {
+        limit_req zone=kc_token burst=60 nodelay;
+        proxy_pass http://keycloak:8080;
+    }
+
+    # The admin console and the master (admin) realm are not on the internet: reach them through
+    # an SSH tunnel to Keycloak's local port (README, "Keycloak admin console").
+    location /admin { return 404; }
+    location /realms/master { return 404; }
 
     # Keycloak's health/metrics endpoints stay internal
     location /health { return 404; }

@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection
 
 from app import translate
 from app.auth import User, require
+from app.config import settings
 from app.db import get_db
 
 router = APIRouter(prefix="/api/videos", tags=["translations"])
@@ -63,6 +64,33 @@ def get_translation(video_id: UUID, lang: str, db: Connection = Depends(get_db),
     return _out(r)
 
 
+def _check_daily_limits(db: Connection, video_id: UUID, lang: str, user: User) -> None:
+    """Refuses to start a new translation over the daily limits; saved or running ones are free."""
+    current = db.execute(
+        text("SELECT status, updated_at > now() - :stale AS fresh FROM video_translations"
+             " WHERE video_id = :id AND lang = :lang"),
+        {"id": video_id, "lang": lang, "stale": translate.STALE_AFTER},
+    ).first()
+    if current and (current.status == "done" or (current.status == "working" and current.fresh)):
+        return  # nothing new would start
+    counts = db.execute(
+        text(
+            """
+            SELECT count(*) FILTER (WHERE requested_by = :by) AS mine, count(*) AS everyone
+              FROM video_translations
+             WHERE created_at > now() - interval '1 day'
+            """
+        ),
+        {"by": user.name},
+    ).one()
+    if counts.mine >= settings.translations_per_member_per_day:
+        raise HTTPException(429, f"You can start {settings.translations_per_member_per_day} new translations"
+                                 " a day. Saved translations stay available; try again tomorrow.")
+    if counts.everyone >= settings.translations_per_day:
+        raise HTTPException(429, "The site's translations for today are used up. Saved translations stay"
+                                 " available; try again tomorrow.")
+
+
 @router.post("/{video_id}/translations", status_code=202)
 def request_translation(video_id: UUID, body: TranslateIn, tasks: BackgroundTasks,
                         db: Connection = Depends(get_db), user: User = Depends(require("member"))):
@@ -74,6 +102,7 @@ def request_translation(video_id: UUID, body: TranslateIn, tasks: BackgroundTask
     if not db.execute(text("SELECT 1 FROM videos WHERE id = :id AND status = 'ready' AND removed_at IS NULL"),
                       {"id": video_id}).first():
         raise HTTPException(404, "Video not found or not analysed yet")
+    _check_daily_limits(db, video_id, lang, user)
     # Claim it in one statement, so two members clicking at once start only one translation.
     claimed = db.execute(
         text(

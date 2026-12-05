@@ -109,8 +109,8 @@ Renewal, via `crontab -e` as `deploy`:
 `make release VERSION=v1.0.0`; the server gets its `.env`, pulls the new images and restarts.
 Logs: `make prod-logs`.
 
-**6. Keycloak.** Sign in at https://auth.aporrhetaesoterika.xyz/admin with the admin user from `.env`.
-In realm **lens**: create the members' accounts (Users → Add user → Credentials), and give
+**6. Keycloak.** Open the admin console through the SSH tunnel (see **Security → Keycloak admin
+console**) and sign in with the admin user from `.env`. In realm **lens**: create the members' accounts (Users → Add user → Credentials), and give
 yourself the `admin` role. The realm file is only imported on the very first start; later
 changes are made in the console.
 
@@ -172,9 +172,49 @@ picks up anything that was missed.
   still shared "anyone with the link" remain reachable through those Drive links.
 - Search snippets contain member-written text; the frontend escapes them before
   highlighting (`SearchView.vue`). Keep it that way.
-- The Keycloak admin console is reachable publicly at `/admin`. Use a long admin password
-  and turn on two-factor sign-in for it (master realm → Users → admin → Required user
-  actions → Configure OTP).
+- The Keycloak admin console is not on the internet: see **Security**.
+
+## Security
+
+What protects the site, and what to do when it gets in the way.
+
+- **Sign-in:** Keycloak with PKCE; every API call needs a member, admin or ingest token. Videos
+  and screenshots use signed links that expire.
+- **Passwords:** at least 10 characters, not the username or email (asked at the next change).
+  10 wrong passwords lock an account for a minute, growing to 15 minutes; it unlocks by itself,
+  or in the admin console (Users → the user → turn off "Temporarily locked").
+- **Two-step sign-in:** members with the `admin` role must set up an authenticator app (Google or
+  Microsoft Authenticator, FreeOTP) at their next sign-in. Members can add one themselves:
+  avatar menu → **Account & security** → Signing in. Lost phone: in the admin console, Users →
+  the user → Credentials → delete the OTP entry; they set up a new one at the next sign-in.
+- **Rate limits** (nginx, per address; over the limit the answer is 429): API 10 a second
+  (bursts of 40), videos and screenshots 30 a second, Keycloak pages 5 a second, password and
+  code forms 10 a minute, token requests 60 a minute.
+- **Translations:** at most `TRANSLATIONS_PER_MEMBER_PER_DAY` (10) new translations per member
+  and `TRANSLATIONS_PER_DAY` (40) for the whole site per 24 hours. Saved ones are always free.
+- **Headers:** Content-Security-Policy (scripts only from the site), no framing by other sites,
+  HSTS, no camera/microphone/location access.
+- The API documentation (`/api/docs`) is only on in local development.
+- `make keycloak-security` applies the Keycloak settings above; the deploy runs it every time.
+  Local Keycloak gets the same settings except the forced two-step sign-in.
+
+### Keycloak admin console
+
+nginx blocks `/admin` and the master realm, so the console is only reachable on the server
+itself (port 8081, bound to localhost). From your Mac, open a tunnel and keep it running:
+
+```bash
+ssh -N -L 8081:localhost:8081 ubuntu@<server>
+```
+
+Then open http://localhost:8081/admin/ and sign in as the Keycloak admin.
+
+`make keycloak-security` (and the deploy) log in with `KEYCLOAK_ADMIN_USER` /
+`KEYCLOAK_ADMIN_PASSWORD` from the GitHub secrets. Keycloak only reads those on its very first
+start, so if the admin password was changed in the console since, the deploy warns "Keycloak
+security settings not applied". Fix: set the GitHub secret `KEYCLOAK_ADMIN_PASSWORD` to the
+password in use and run the deploy again (or `make keycloak-security` on the server after the
+next deploy wrote the new `.env`).
 
 ## Changing how videos are tagged
 
@@ -296,8 +336,10 @@ The sign-in pages use the `lens` Keycloak theme in `keycloak/themes/lens`: the L
   `keycloak/themes/lens/login/resources/dist` (the server uses the files from git, no build there).
 - Locally Keycloak runs in dev mode, so a page reload shows changes. On the server the deploy
   copies the theme and restarts Keycloak when it changed (a few seconds without sign-in).
-- New installs get the theme from `realm-lens.json`. An existing realm needs it set once:
-  `make login-theme-use` (or Keycloak admin → realm `lens` → Realm settings → Themes → Login theme).
+- New installs get the theme from `realm-lens.json`; on existing ones the deploy sets it
+  (`make keycloak-security`).
+- The pages for setting up and entering an authenticator code use Keycloak's own forms inside
+  the Lens card.
 - Other picture: replace `keycloak/themes/lens/login/resources/img/background.jpg` and adjust
   `background-position` in `frontend/src/keycloak/login.css`.
 

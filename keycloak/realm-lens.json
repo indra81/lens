@@ -8,6 +8,12 @@
   "loginWithEmailAllowed": true,
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 10,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(10) and notUsername and notEmail",
   "roles": {
     "realm": [
       { "name": "member", "description": "Can watch, search, ask AI, and add notes and tags" },

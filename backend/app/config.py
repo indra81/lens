@@ -41,5 +41,11 @@ class Settings(BaseSettings):
     # In production nginx serves screenshots via X-Accel-Redirect; in dev the API serves them.
     media_via_nginx: bool = True
 
+    # New translations started per 24 hours (each costs Gemini credits). Saved ones are free.
+    translations_per_member_per_day: int = 10
+    translations_per_day: int = 40
+    # The API's own documentation pages (/api/docs); on in local development only.
+    api_docs: bool = False
+
 
 settings = Settings()
