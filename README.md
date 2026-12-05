@@ -221,8 +221,8 @@ ssh -N -L 8081:localhost:8081 ubuntu@<server>
 
 Then open http://localhost:8081/admin/ and sign in as the Keycloak admin.
 
-`make keycloak-security` on the server asks for the Keycloak admin login (Enter uses the one
-from `.env`). The deploy runs it too, with the login from `.env`; Keycloak only reads that on its
+`make keycloak-security` on the server asks for the Keycloak admin username, password and, with
+two-step sign-in, the one-time code from your authenticator app (Enter uses the login from `.env`). The deploy runs it too, with the login from `.env`; Keycloak only reads that on its
 very first start, so if the admin password was changed in the console since, the deploy warns
 "Keycloak security settings not applied". The settings are kept in Keycloak's database, so then
 run it once by hand on the server (again only after the script changes):

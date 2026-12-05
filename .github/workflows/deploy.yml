@@ -186,7 +186,7 @@ jobs:
           before=$(theme_sum)
           rsync -a --relative \
             docker-compose.yml keycloak/realm-lens.json postgres/init Makefile .env.example \
-            scripts/backup.sh scripts/restore.sh scripts/keycloak-urls.sh scripts/keycloak-security.sh \
+            scripts/backup.sh scripts/restore.sh scripts/keycloak-urls.sh scripts/keycloak-security.sh scripts/keycloak_security.py \
             "$APP_DIR/"
           # The login theme as a whole, so files removed from it go on the server too.
           mkdir -p "$APP_DIR/keycloak/themes"
