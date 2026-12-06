@@ -1,8 +1,9 @@
 FROM python:3.12-slim
 
 # ffmpeg: keyframes, audio extraction, probing. chromaprint (fpcalc): music fingerprints.
+# tesseract: reads slides Gemini won't copy (its recitation check on quoted scripture, lyrics...).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools \
+ && apt-get install -y --no-install-recommends ffmpeg libchromaprint-tools tesseract-ocr tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv

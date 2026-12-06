@@ -97,8 +97,12 @@ def split_parts(items: list[str]) -> list[list[int]]:
 def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> list[str]:
     listing = json.dumps(items, ensure_ascii=False)
     for _attempt in range(2):
-        out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang_name),
-                                   max_output_tokens=32768)["items"]
+        try:
+            out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang_name),
+                                       max_output_tokens=32768)["items"]
+        except gemini.GeminiRefused as exc:  # recitation: a quoted Bible verse or song in the target language
+            log.warning("translation of %d items declined: %s", len(items), exc)
+            break
         if len(out) == len(items):
             return [o.strip() for o in out]
         log.warning("translation gave %d items for %d, asking again", len(out), len(items))

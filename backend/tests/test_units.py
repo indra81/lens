@@ -324,3 +324,44 @@ def test_dub_shorten_keeps_lines_that_fit_or_get_longer(monkeypatch):
     assert [i["line"] for i in asked[0]] == [lines[1][2], lines[2][2]]  # only the long ones are sent
     assert asked[0][0]["max_characters"] == dub.budget(1.0, 15.0)
     assert out == [lines[0], (10.0, 1.0, "Kort."), lines[2]]  # a longer answer is not used
+
+
+def test_refused_frame_batches_are_split_then_read_locally(monkeypatch, tmp_path):
+    from PIL import Image
+    from worker import gemini, pipeline
+    frames = []
+    for i in range(4):
+        path = tmp_path / f"{i}.jpg"
+        Image.new("RGB", (16, 16)).save(path)
+        frames.append(pipeline.Keyframe(float(i), path))
+    calls = []
+    def fake(parts, schema, usage, step, **kw):
+        n = sum(isinstance(p, str) and p.startswith("Frame ") for p in parts)
+        calls.append((n, pipeline.PARAPHRASE_SCREEN_TEXT in parts[0]))
+        if "(at 0:02)" in " ".join(p for p in parts if isinstance(p, str)):
+            raise gemini.GeminiRefused("Gemini declined (RECITATION)")  # frame 3 quotes scripture
+        return {"frames": [{"frame": i, "has_text": False} for i in range(1, n + 1)]}
+    monkeypatch.setattr(pipeline.gemini, "generate_json", fake)
+    monkeypatch.setattr(pipeline, "read_text_locally", lambda path: "And Aaron shall cast lots")
+    out = pipeline._describe_frames(frames, None)
+    assert [kf.t_s for kf, _ in out] == [0.0, 1.0, 2.0, 3.0]  # nothing lost
+    assert out[2][1] == {"has_text": True, "ocr_text": "And Aaron shall cast lots"}
+    assert calls == [(4, False), (2, False), (2, False), (1, False), (1, True), (1, False)]
+
+
+def test_tidy_ocr_joins_lines_into_paragraphs():
+    from worker.pipeline import tidy_ocr
+    raw = "\"And Aaron shall cast lots upon the two\ngoats; one lot for the YHVH.\n\n~ ' |\n\nAzazel was smit-\nten by God\n"
+    assert tidy_ocr(raw) == "\"And Aaron shall cast lots upon the two goats; one lot for the YHVH.\n\nAzazel was smitten by God"
+
+
+def test_translation_keeps_a_line_gemini_declines(monkeypatch):
+    from app import translate
+    from worker import gemini
+    def fake(parts, schema, usage, step, **kw):
+        items = __import__("json").loads(parts[0])
+        if "verse" in items:
+            raise gemini.GeminiRefused("Gemini declined (RECITATION)")
+        return {"items": [f"nl:{i}" for i in items]}
+    monkeypatch.setattr(translate.gemini, "generate_json", fake)
+    assert translate._translate_part(["a", "verse", "b"], "Dutch", None) == ["nl:a", "verse", "nl:b"]

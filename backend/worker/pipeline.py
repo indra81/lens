@@ -486,6 +486,83 @@ FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
   are not subjects."""
 
 
+# When Gemini declines to copy a frame's text (its recitation check: scripture, lyrics, a famous
+# passage on a slide): keep the meaning, so the slide can still be searched and translated.
+PARAPHRASE_SCREEN_TEXT = """
+If the text on screen is a well-known passage (scripture, song lyrics, a famous book or speech) that
+you can't copy word for word, give ocr_text as its reference if shown (such as "Leviticus 16:8")
+followed by a close paraphrase, starting with "(paraphrased)"."""
+
+
+
+def tidy_ocr(raw: str) -> str:
+    """Tesseract's lines joined back into paragraphs: hyphenated breaks mended, noise lines
+    (stray marks, mostly symbols) dropped."""
+    paragraphs, current = [], []
+    for line in raw.splitlines():
+        line = " ".join(line.split())
+        letters = sum(c.isalnum() for c in line)
+        if not line or letters < max(3, len(line) // 2):
+            if current:
+                paragraphs.append(current)
+                current = []
+            continue
+        current.append(line)
+    if current:
+        paragraphs.append(current)
+    out = []
+    for lines in paragraphs:
+        text_ = lines[0]
+        for line in lines[1:]:
+            text_ = text_[:-1] + line if text_.endswith("-") else f"{text_} {line}"
+        out.append(text_)
+    return "\n\n".join(out)
+
+
+def read_text_locally(path: Path) -> str:
+    """The text on a frame, read by Tesseract (English). Empty when there is none or it fails."""
+    try:
+        r = subprocess.run(["tesseract", str(path), "-", "-l", "eng", "--psm", "3"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("tesseract failed: %s", exc)
+        return ""
+    words = tidy_ocr(r.stdout)
+    return words if len(words) >= 20 else ""
+
+
+def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = "") -> list[tuple[Keyframe, dict]]:
+    """Gemini's description of each frame of the batch. A refused batch (recitation of a quoted
+    passage, say) is split and asked again, so one slide can't drop eleven others; a single
+    refused frame is asked again for a paraphrase of its text, then read with Tesseract."""
+    parts: list[dict | str] = [FRAMES_PROMPT + extra]
+    for i, kf in enumerate(batch, 1):
+        parts.append(f"Frame {i} (at {mmss(kf.t_s)}):")
+        parts.append(gemini.inline(_jpeg_for_gemini(kf.path), "image/jpeg"))
+    try:
+        result = gemini.generate_json(parts, FRAMES_SCHEMA, usage, "frames", media_resolution="MEDIUM")
+    except gemini.GeminiRefused as exc:
+        if len(batch) > 1:
+            mid = len(batch) // 2
+            return _describe_frames(batch[:mid], usage, extra) + _describe_frames(batch[mid:], usage, extra)
+        if not extra:
+            return _describe_frames(batch, usage, PARAPHRASE_SCREEN_TEXT)
+        # Still declined (even a summary is: the check blocks the image, not the wording):
+        # read the text locally instead.
+        words = read_text_locally(batch[0].path)
+        log.warning("frame %s: %s; read %d characters with Tesseract",
+                    mmss(batch[0].t_s), exc, len(words))
+        return [(batch[0], {"has_text": bool(words), "ocr_text": words})] if words else []
+    out: list[tuple[Keyframe, dict]] = []
+    done: set[int] = set()
+    for f in result.get("frames", []):
+        n = f.get("frame")
+        if isinstance(n, int) and 1 <= n <= len(batch) and n not in done:
+            done.add(n)
+            out.append((batch[n - 1], f))
+    return out
+
+
 def analyze_frames(ctx: Context) -> None:
     shots_dir = ctx.media / "frames"
     shutil.rmtree(shots_dir, ignore_errors=True)
@@ -498,23 +575,7 @@ def analyze_frames(ctx: Context) -> None:
     seen_subjects: set[str] = set()
     key_visuals = 0
     for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
-        batch = ctx.keyframes[b:b + FRAMES_PER_CALL]
-        parts: list[dict | str] = [FRAMES_PROMPT]
-        for i, kf in enumerate(batch, 1):
-            parts.append(f"Frame {i} (at {mmss(kf.t_s)}):")
-            parts.append(gemini.inline(_jpeg_for_gemini(kf.path), "image/jpeg"))
-        try:
-            result = gemini.generate_json(parts, FRAMES_SCHEMA, ctx.usage, "frames", media_resolution="MEDIUM")
-        except gemini.GeminiRefused as exc:
-            log.warning("frames %s-%s skipped: %s", mmss(batch[0].t_s), mmss(batch[-1].t_s), exc)
-            continue
-        done: set[int] = set()
-        for f in result.get("frames", []):
-            n = f.get("frame")
-            if not isinstance(n, int) or not 1 <= n <= len(batch) or n in done:
-                continue
-            done.add(n)
-            kf = batch[n - 1]
+        for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage):
             ocr = (f.get("ocr_text") or "").strip()
             has_text = bool(f.get("has_text")) and bool(ocr)
             subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
