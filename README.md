@@ -310,17 +310,19 @@ automatically on videos that already have it.
 
 ## Subtitles and dubbed audio
 
-Under the title, next to **Translate**:
+Under the title, next to **Translate** (a menu: it translates the page's text) are on/off
+switches for the player, black when on (white in dark mode):
 
-- **Subtitles**: the transcript as subtitles in the player (also in full screen). With a
+- **Subtitles** (CC icon): the transcript as subtitles in the player (also in full screen). With a
   translation shown they are the translated lines, and on by default; otherwise the English
   translation or the words as spoken. Sung lines show between ♪.
 - **Text on screen** (with a translation): the translated text on screen, at the top of the
   picture while that text is visible.
 - **Dubbed audio** (with a translation, in 32 languages): the translated lines spoken by a
   voice, in step with the video, with the video's own sound turned down, and back up while a
-  song plays. The first member to ask presses **Make dubbed audio**; the worker makes it (it
-  goes before the analysis queue) and saves it as `<media>/<video id>/dub-<lang>.m4a`
+  song plays. When no one has asked for that language yet, switching it on asks the worker to
+  make it (it goes before the analysis queue; the progress shows under the buttons) and it plays
+  once ready. The worker saves it as `<media>/<video id>/dub-<lang>.m4a`
   (about 1 MB per 5 minutes). Everyone after gets the saved file. Admins see **Dub again**.
 
 The voices are [Piper](https://github.com/OHF-Voice/piper1-gpl), free and run by the worker
