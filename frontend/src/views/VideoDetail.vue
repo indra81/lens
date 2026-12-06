@@ -584,7 +584,7 @@ onUnmounted(() => {
           Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
         </template>
         <template v-else-if="shown">
-          Machine translation (Gemini).
+          Machine translation.
           <a href="#" class="text-primary" @click.prevent="showTranslation(null)">Show original</a>
           <template v-if="me.isAdmin"> · <a href="#" class="text-primary" @click.prevent="redoTranslation">Translate again</a></template>
           <template v-if="dubMaking">
