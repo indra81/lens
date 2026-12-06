@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, formatWhen, type DubList, type Frame, type Translation, type TranslationList, type VideoDate, type VideoDetail } from '../api'
+import { api, formatTime, formatWhen, type DubList, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -145,6 +145,28 @@ function followTranslation() {
       trError.value = String(e)
     }
   }, 2500)
+}
+
+// ---- Admins: correct one translated line ------------------------------------------------------
+const lineEdit = ref<{ group: TranslationLineGroup; key: string; original: string; text: string } | null>(null)
+const lineSaving = ref(false)
+const lineError = ref('')
+function editLine(group: TranslationLineGroup, key: string, original: string, current: string) {
+  lineEdit.value = { group, key, original, text: current }
+  lineError.value = ''
+}
+async function saveLine() {
+  const e = lineEdit.value
+  if (!e || !tr.value || !e.text.trim()) return
+  lineSaving.value = true
+  try {
+    tr.value = await api.editTranslationLine(props.id, tr.value.lang, e.group, e.key, e.text)
+    lineEdit.value = null
+  } catch (err) {
+    lineError.value = String(err)
+  } finally {
+    lineSaving.value = false
+  }
 }
 
 async function redoTranslation() {
@@ -673,6 +695,35 @@ onUnmounted(() => {
         </v-row>
       </template>
 
+      <v-dialog :model-value="!!lineEdit" max-width="720" @update:model-value="lineEdit = null">
+        <v-card v-if="lineEdit">
+          <v-card-title class="text-subtitle-1">Correct the translation</v-card-title>
+          <v-card-text>
+            <div class="text-caption text-medium-emphasis mb-1">Original</div>
+            <p class="text-body-2 mb-4 original-line" dir="auto">{{ lineEdit.original }}</p>
+            <v-textarea
+              v-model="lineEdit.text"
+              :label="tr?.lang_name ?? 'Translation'"
+              auto-grow
+              rows="2"
+              variant="outlined"
+              dir="auto"
+              autofocus
+              hide-details="auto"
+              :error-messages="lineError"
+            />
+            <p v-if="lineEdit.group === 'segments' && dub?.status === 'done'" class="text-caption text-medium-emphasis mt-2">
+              The dubbed audio keeps the old line until you choose Dub again.
+            </p>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="lineEdit = null">Cancel</v-btn>
+            <v-btn color="primary" variant="flat" :loading="lineSaving" :disabled="!lineEdit.text.trim()" @click="saveLine">Save</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
       <v-dialog :model-value="!!enlarged" max-width="1100" @update:model-value="enlarged = null">
         <v-card v-if="enlarged">
           <v-img :src="enlarged.screenshot_url!" :alt="enlarged.subject ?? ''" max-height="75vh" contain />
@@ -720,6 +771,16 @@ onUnmounted(() => {
               <v-card-text class="pa-2 text-body-2">
                 <v-chip size="x-small" variant="tonal" color="primary" class="mr-1">{{ formatTime(f.t_s) }}</v-chip>
                 <span class="clamp-4" dir="auto">{{ ocrText(f) }}</span>
+                <div v-if="me.isAdmin && shown?.ocr?.[f.id]" class="text-right">
+                  <v-btn
+                    size="x-small"
+                    variant="text"
+                    prepend-icon="mdi-pencil-outline"
+                    @click.stop="editLine('ocr', String(f.id), f.ocr_text ?? '', shown.ocr[f.id])"
+                  >
+                    Correct
+                  </v-btn>
+                </div>
               </v-card-text>
             </v-card>
           </v-col>
@@ -826,6 +887,16 @@ onUnmounted(() => {
             <span class="seg-time">{{ formatTime(s.start_s) }}</span>
             <v-icon v-if="s.sung" icon="mdi-music-note" size="x-small" class="mr-1" title="Sung" />
             <span v-if="shown" dir="auto" :class="{ sung: s.sung }">{{ shown.segments[i] ?? s.text }}</span>
+            <v-btn
+              v-if="shown && me.isAdmin"
+              class="edit-line"
+              icon="mdi-pencil-outline"
+              size="x-small"
+              variant="text"
+              density="comfortable"
+              title="Correct this translated line"
+              @click.stop="editLine('segments', String(i), s.text, shown.segments[i] ?? s.text)"
+            />
             <template v-else>
               <span :class="{ sung: s.sung }">{{ s.text }}</span>
               <em v-if="s.translation" class="translation">{{ s.translation }}</em>
@@ -838,6 +909,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Admins' pencil on a translated transcript line: shown when the line is hovered or focused. */
+.segment .edit-line { opacity: 0; margin-left: 2px; }
+.segment:hover .edit-line, .edit-line:focus-visible { opacity: 0.7; }
+.original-line { white-space: pre-wrap; }
 .translate-btn, .pill-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 /* Player switches, the same in light and dark mode: off white with black text, on black with
    white text. The thin border keeps a white switch visible on a white page (and a black one on a

@@ -155,6 +155,7 @@ export interface Translation {
     labels?: Record<string, string>  // section headings, by key (key_visuals, ocr, landmark...)
   } | null
 }
+export type TranslationLineGroup = 'segments' | 'ocr' | 'title' | 'summary'
 export interface TranslationList {
   languages: { code: string; name: string }[]
   saved: Record<string, Translation['status']>
@@ -196,7 +197,7 @@ export interface AuditEntry {
   id: number
   at: string
   actor_name: string
-  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, translation.delete, dub.delete
+  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, translation.delete, translation.edit, dub.delete
   target: string | null
   details: Record<string, unknown>
 }
@@ -244,6 +245,9 @@ export const api = {
     request<Translation>('POST', `/api/videos/${videoId}/translations`, { language }),
   deleteTranslation: (videoId: string, lang: string) =>
     request<void>('DELETE', `/api/videos/${videoId}/translations/${lang}`),
+  /** Admin: correct one translated line (key: transcript line index or frame id; none for title/summary) */
+  editTranslationLine: (videoId: string, lang: string, group: TranslationLineGroup, key: string, text: string) =>
+    request<Translation>('PATCH', `/api/videos/${videoId}/translations/${lang}`, { group, key, text }),
   dubs: (videoId: string) => request<DubList>('GET', `/api/videos/${videoId}/dubs`),
   dub: (videoId: string, lang: string) => request<Dub>('GET', `/api/videos/${videoId}/dubs/${lang}`),
   requestDub: (videoId: string, lang: string) => request<Dub>('POST', `/api/videos/${videoId}/dubs`, { lang }),

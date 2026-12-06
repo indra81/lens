@@ -1,10 +1,13 @@
-"""Translations of a video's text: list the saved ones, read one, ask for a new one."""
+"""Translations of a video's text: list the saved ones, read one, ask for a new one, and
+(admins) correct a single line."""
 
+import json
 import re
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -20,6 +23,14 @@ CODE = re.compile(r"^x-[a-z\-]{1,60}$")  # codes of languages members typed in
 
 class TranslateIn(BaseModel):
     language: str  # a listed code ("nl"), a listed name ("Dutch") or any other language ("Tagalog")
+
+
+class LineIn(BaseModel):
+    """One translated line: a transcript line (key: its index), a text on screen (key: the frame
+    id), or the title or summary (no key)."""
+    group: Literal["segments", "ocr", "title", "summary"]
+    key: str = ""
+    text: str = Field(min_length=1, max_length=5000)
 
 
 def _row(db: Connection, video_id: UUID, lang: str):
@@ -140,3 +151,51 @@ def delete_translation(video_id: UUID, lang: str, db: Connection = Depends(get_d
         audit.record(db, user, "translation.delete", f"{gone.lang_name} of \"{gone.title}\"",
                      video_id=video_id, lang=lang)
         dubs.delete_dubs(db, video_id, lang)  # it spoke the old translation
+
+
+def set_line(content: dict, group: str, key: str, value: str) -> str:
+    """Puts one corrected line into a translation's content; returns the line it replaced.
+    Raises KeyError for a line the translation doesn't have."""
+    if group in ("title", "summary"):
+        old, content[group] = content[group], value
+        return old
+    if group == "segments":
+        i = int(key) if key.isdigit() else -1
+        if not 0 <= i < len(content["segments"]):
+            raise KeyError(key)
+        old, content["segments"][i] = content["segments"][i], value
+        return old
+    lines = content.get(group) or {}
+    if key not in lines:
+        raise KeyError(key)
+    old, lines[key] = lines[key], value
+    return old
+
+
+@router.patch("/{video_id}/translations/{lang}")
+def edit_line(video_id: UUID, lang: str, body: LineIn, db: Connection = Depends(get_db),
+              user: User = Depends(require("admin"))):
+    """Admin: correct one translated line by hand. A saved dub still speaks the old line until
+    it is made again (Dub again)."""
+    _check(lang)
+    row = db.execute(
+        text("SELECT t.status, t.content, t.lang_name, v.title FROM video_translations t JOIN videos v ON v.id = t.video_id"
+             " WHERE t.video_id = :id AND t.lang = :lang FOR UPDATE OF t"),
+        {"id": video_id, "lang": lang},
+    ).first()
+    if not row or row.status != "done":
+        raise HTTPException(409, "There is no finished translation to correct")
+    content = row.content
+    # Summaries and slides keep their line breaks; a transcript line or title is one line.
+    value = body.text.strip() if body.group in ("summary", "ocr") else " ".join(body.text.split())
+    try:
+        old = set_line(content, body.group, body.key, value)
+    except KeyError:
+        raise HTTPException(404, "The translation has no such line") from None
+    if old != value:
+        db.execute(text("UPDATE video_translations SET content = CAST(:c AS jsonb), updated_at = now()"
+                        " WHERE video_id = :id AND lang = :lang"),
+                   {"c": json.dumps(content, ensure_ascii=False), "id": video_id, "lang": lang})
+        audit.record(db, user, "translation.edit", f"{row.lang_name} of \"{row.title}\"",
+                     video_id=video_id, lang=lang, group=body.group, key=body.key, old=old, new=value)
+    return _out(_row(db, video_id, lang))

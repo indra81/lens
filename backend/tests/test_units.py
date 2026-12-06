@@ -365,3 +365,16 @@ def test_translation_keeps_a_line_gemini_declines(monkeypatch):
         return {"items": [f"nl:{i}" for i in items]}
     monkeypatch.setattr(translate.gemini, "generate_json", fake)
     assert translate._translate_part(["a", "verse", "b"], "Dutch", None) == ["nl:a", "verse", "nl:b"]
+
+
+def test_set_line_replaces_one_translated_line():
+    import pytest
+    from app.routers.translations import set_line
+    content = {"title": "T", "summary": "S", "segments": ["a", "b"], "ocr": {"12": "gezoend"}}
+    assert set_line(content, "segments", "1", "B") == "b"
+    assert set_line(content, "ocr", "12", "verzoend") == "gezoend"
+    assert set_line(content, "title", "", "Titel") == "T"
+    assert content == {"title": "Titel", "summary": "S", "segments": ["a", "B"], "ocr": {"12": "verzoend"}}
+    for group, key in (("segments", "2"), ("segments", "-1"), ("segments", "x"), ("ocr", "99")):
+        with pytest.raises(KeyError):
+            set_line(content, group, key, "z")
