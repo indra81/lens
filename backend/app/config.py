@@ -27,6 +27,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # Translations: the full Flash model. Flash-Lite turned statements into questions and once
+    # translated "atone" as "kissed"; Flash costs ~4x as much, still ~$0.14 for a 76-minute video.
+    gemini_translate_model: str = "gemini-3.5-flash"
     app_name: str = "Lens"
     # Optional, free at https://acoustid.org/new-application: names the music in videos.
     acoustid_api_key: str = ""

@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import bindparam
 
+from app.config import settings
 from app.db import engine
 from worker import gemini  # the worker's Gemini client; same image
 
@@ -99,7 +100,7 @@ def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> li
     for _attempt in range(2):
         try:
             out = gemini.generate_json([listing], SCHEMA, usage, "translate", system=system_prompt(lang_name),
-                                       max_output_tokens=32768)["items"]
+                                       max_output_tokens=32768, model=settings.gemini_translate_model)["items"]
         except gemini.GeminiRefused as exc:  # recitation: a quoted Bible verse or song in the target language
             log.warning("translation of %d items declined: %s", len(items), exc)
             break

@@ -20,10 +20,12 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 6
 MAX_WAIT = 300.0  # seconds; caps the retryDelay Gemini asks for
 
-# Gemini 3.5 Flash-Lite list prices per million tokens (USD), for the cost estimate in the logs.
-PRICE_IN = 0.30
-PRICE_IN_AUDIO = 0.30
-PRICE_OUT = 2.50
+# List prices per million tokens (USD): (input, output), for the cost estimates. Audio input costs
+# the same as text on these models. Unknown models are counted at Flash prices.
+PRICES = {
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.5-flash": (1.50, 9.00),
+}
 
 
 class GeminiError(RuntimeError):
@@ -50,9 +52,10 @@ class Usage:
     audio: int = 0
     output: int = 0
     calls: int = 0
+    cost_usd: float = 0.0
     by_step: dict[str, int] = field(default_factory=dict)
 
-    def add(self, meta: dict, step: str) -> None:
+    def add(self, meta: dict, step: str, model: str | None = None) -> None:
         self.calls += 1
         prompt = meta.get("promptTokenCount", 0)
         out = meta.get("candidatesTokenCount", 0) + meta.get("thoughtsTokenCount", 0)
@@ -60,11 +63,9 @@ class Usage:
         self.prompt += prompt
         self.audio += audio
         self.output += out
+        price_in, price_out = PRICES.get(model or settings.gemini_model, PRICES["gemini-3.5-flash"])
+        self.cost_usd += (prompt * price_in + out * price_out) / 1e6
         self.by_step[step] = self.by_step.get(step, 0) + prompt + out
-
-    @property
-    def cost_usd(self) -> float:
-        return ((self.prompt - self.audio) * PRICE_IN + self.audio * PRICE_IN_AUDIO + self.output * PRICE_OUT) / 1e6
 
     def __str__(self) -> str:
         return (
@@ -90,6 +91,8 @@ def generate_json(
     system: str | None = None,
     max_output_tokens: int = 8192,
     media_resolution: str | None = None,
+    thinking: str = "minimal",
+    model: str | None = None,
 ) -> dict:
     """Sends one request and returns the parsed JSON answer (shaped by `schema`)."""
     if not is_configured():
@@ -102,7 +105,7 @@ def generate_json(
             "temperature": 0.2,
             "maxOutputTokens": max_output_tokens,
             # Transcribing and describing need no reasoning; thinking tokens are billed as output.
-            "thinkingConfig": {"thinkingLevel": "minimal"},
+            "thinkingConfig": {"thinkingLevel": thinking},
         },
     }
     if media_resolution:  # LOW / MEDIUM / HIGH: fewer tokens per image
@@ -110,7 +113,7 @@ def generate_json(
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
 
-    url = API.format(model=settings.gemini_model)
+    url = API.format(model=model or settings.gemini_model)
     headers = {"x-goog-api-key": settings.gemini_api_key}
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
@@ -131,7 +134,7 @@ def generate_json(
             raise GeminiError(f"Gemini {r.status_code}: {_message(r)}")
 
         data = r.json()
-        usage.add(data.get("usageMetadata", {}), step)
+        usage.add(data.get("usageMetadata", {}), step, model or settings.gemini_model)
         candidates = data.get("candidates") or []
         if not candidates:
             reason = data.get("promptFeedback", {}).get("blockReason", "no answer")

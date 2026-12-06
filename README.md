@@ -634,10 +634,11 @@ make github-secrets
 | Kind | Names |
 |---|---|
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
+| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
 `ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
-[Email alerts](#email-alerts). `KEYCLOAK_APP_NAME` (optional) is the name on the login pages; without it they show
+[Email alerts](#email-alerts). `GEMINI_TRANSLATE_MODEL` (optional, default `gemini-3.5-flash`) is the model for translations: Flash-Lite, the default for
+everything else, makes more translation slips. `KEYCLOAK_APP_NAME` (optional) is the name on the login pages; without it they show
 `APP_NAME`. `OLD_DOMAINS` (optional) lists previous domain names that nginx
 forwards to the current ones; see [Moving to another domain](#moving-to-another-domain).
 `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` only create Keycloak's first admin; after
