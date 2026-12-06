@@ -28,7 +28,7 @@ export interface Episode { id: string; title: string; episode: number | null; du
 export interface SeriesSummary { id: number; name: string; slug: string; description: string | null; episode_count: number; total_duration_s: number | null; thumbnail_url: string | null }
 export interface SeriesDetail { id: number; name: string; slug: string; description: string | null; episodes: Episode[] }
 
-export interface Segment { start_s: number; end_s: number; text: string; language: string | null; translation: string | null }
+export interface Segment { start_s: number; end_s: number; text: string; language: string | null; translation: string | null; sung: boolean }
 export interface Frame {
   id: number
   t_s: number
@@ -160,6 +160,21 @@ export interface TranslationList {
   saved: Record<string, Translation['status']>
 }
 
+/** A dubbed voice track of a video in one language: made once by the worker, then saved. */
+export interface Dub {
+  lang: string
+  status: 'queued' | 'working' | 'done' | 'failed'
+  voice: string | null
+  parts_done: number
+  parts_total: number
+  error: string | null
+  url: string | null  // signed link to the audio, when done
+}
+export interface DubList {
+  languages: string[]  // language codes that have a voice
+  dubs: Record<string, Dub>
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -181,7 +196,7 @@ export interface AuditEntry {
   id: number
   at: string
   actor_name: string
-  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, translation.delete
+  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, translation.delete, dub.delete
   target: string | null
   details: Record<string, unknown>
 }
@@ -229,6 +244,10 @@ export const api = {
     request<Translation>('POST', `/api/videos/${videoId}/translations`, { language }),
   deleteTranslation: (videoId: string, lang: string) =>
     request<void>('DELETE', `/api/videos/${videoId}/translations/${lang}`),
+  dubs: (videoId: string) => request<DubList>('GET', `/api/videos/${videoId}/dubs`),
+  dub: (videoId: string, lang: string) => request<Dub>('GET', `/api/videos/${videoId}/dubs/${lang}`),
+  requestDub: (videoId: string, lang: string) => request<Dub>('POST', `/api/videos/${videoId}/dubs`, { lang }),
+  deleteDub: (videoId: string, lang: string) => request<void>('DELETE', `/api/videos/${videoId}/dubs/${lang}`),
   connections: (minVideos = 1, limit = 200) =>
     request<Connections>('GET', `/api/connections?min_videos=${minVideos}&limit=${limit}`),
 }

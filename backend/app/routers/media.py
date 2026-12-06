@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
 # <video id>/<file> or <video id>/frames/<file>; no other folders, so no way out of the media dir.
-MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/(frames/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(jpg|jpeg|png|webp)$")
+# Images, and the dubbed audio tracks (dub-<lang>.m4a).
+MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/(frames/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(jpg|jpeg|png|webp|m4a)$")
 
 _client: httpx.AsyncClient | None = None
 
@@ -88,4 +89,5 @@ def media(path: str, request: Request, exp: int = Query(), sig: str = Query()):
     file = Path(settings.media_dir) / path
     if not file.is_file():
         raise HTTPException(404, "Not found")
-    return FileResponse(file, headers={"cache-control": "private, max-age=86400"})
+    return FileResponse(file, media_type="audio/mp4" if path.endswith(".m4a") else None,
+                        headers={"cache-control": "private, max-age=86400"})

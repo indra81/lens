@@ -125,8 +125,8 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
         dict(r)
         for r in db.execute(
             text(
-                "SELECT start_s, end_s, text, language, translation FROM transcript_segments"
-                " WHERE video_id = :id ORDER BY start_s"
+                "SELECT start_s, end_s, text, language, translation, sung FROM transcript_segments"
+                " WHERE video_id = :id ORDER BY start_s, id"
             ),
             p,
         ).mappings()

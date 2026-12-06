@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app import audit, translate
+from app.routers import dubs
 from app.auth import User, require
 from app.config import settings
 from app.db import get_db
@@ -138,3 +139,4 @@ def delete_translation(video_id: UUID, lang: str, db: Connection = Depends(get_d
     if gone:
         audit.record(db, user, "translation.delete", f"{gone.lang_name} of \"{gone.title}\"",
                      video_id=video_id, lang=lang)
+        dubs.delete_dubs(db, video_id, lang)  # it spoke the old translation

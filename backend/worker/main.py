@@ -17,7 +17,7 @@ from app.config import settings
 from app import drive, mailer
 from app.db import engine
 from app.sync import sync_drive
-from worker import queue
+from worker import dub, queue
 from worker.gemini import GeminiOutOfCredits
 from worker.pipeline import process_video, retag_video
 
@@ -141,6 +141,11 @@ def main() -> None:
             if _stopping:
                 break
             _maybe_sync_drive()
+            # A dub a member asked for goes before the analysis queue (a few minutes, no Gemini).
+            if dub_job := dub.claim():
+                log.info("dub: video %s into %s", dub_job["video_id"], dub_job["lang"])
+                dub.run(dub_job)
+                continue
             job = queue.claim(WORKER_ID)
         except DBAPIError as exc:
             # Database restarting, or migrations not applied yet: wait and retry.

@@ -31,6 +31,7 @@ Roles: `member` (default for every user: watch, search, add notes and tags),
 Working: ingest from the Telegram/Drive script, duplicate detection, Drive streaming with
 seeking, video analysis (transcript, screens, text on screen, music, summary, topics, dates),
 search by words and by meaning, series, topics, connections, timeline, notes, translations,
+subtitles, dubbed audio,
 admin processing page with an audit log, Lens login pages, and the protections in **Security**.
 
 ## Local development (Mac)
@@ -194,6 +195,8 @@ What protects the site, and what to do when it gets in the way.
   code forms 10 a minute, token requests 60 a minute.
 - **Translations:** at most 10 new translations per member and 40 for the whole site per 24
   hours. Saved ones are always free.
+- **Dubs:** at most 5 new dubs per member and 20 for the whole site per 24 hours (each takes
+  the worker a few minutes of CPU). Saved ones are always free.
 - **Headers:** Content-Security-Policy (scripts only from the site), no framing by other sites,
   HSTS, no camera/microphone/location access.
 - **Video links** are signed for the member who opened the video and last an hour; the player gets a new one by itself when it expires. Each playback is
@@ -207,7 +210,7 @@ What protects the site, and what to do when it gets in the way.
 - The API refuses to start on the public site without its own `URL_SIGNING_SECRET`.
 - The API documentation (`/api/docs`) is only on in local development.
 - The limits above are defaults in `backend/app/config.py` (`translations_per_member_per_day`,
-  `translations_per_day`, `stream_url_ttl_s`, `semantic_searches_per_minute`) and the nginx
+  `translations_per_day`, `dubs_per_member_per_day`, `dubs_per_day`, `stream_url_ttl_s`, `semantic_searches_per_minute`) and the nginx
   template; change them there and release.
 - `make keycloak-security` applies the Keycloak settings above (and the name on the login
   pages: `KEYCLOAK_APP_NAME`, otherwise `APP_NAME`); see below.
@@ -302,6 +305,39 @@ automatically on videos that already have it.
 - Admins see **Translate again** to replace a bad translation.
 - Add a language to the list: one line in `LANGUAGES` in `backend/app/translate.py`.
 - When the Gemini credits are used up, the page says so; nothing is saved and it can be tried again later.
+- Reprocessing a video (new transcript) drops its saved translations and dubs: they followed the
+  old transcript line by line.
+
+## Subtitles and dubbed audio
+
+Under the title, next to **Translate**:
+
+- **Subtitles**: the transcript as subtitles in the player (also in full screen). With a
+  translation shown they are the translated lines, and on by default; otherwise the English
+  translation or the words as spoken. Sung lines show between ♪.
+- **Text on screen** (with a translation): the translated text on screen, at the top of the
+  picture while that text is visible.
+- **Dubbed audio** (with a translation, in 32 languages): the translated lines spoken by a
+  voice, in step with the video, with the video's own sound turned down, and back up while a
+  song plays. The first member to ask presses **Make dubbed audio**; the worker makes it (it
+  goes before the analysis queue) and saves it as `<media>/<video id>/dub-<lang>.m4a`
+  (about 1 MB per 5 minutes). Everyone after gets the saved file. Admins see **Dub again**.
+
+The voices are [Piper](https://github.com/OHF-Voice/piper1-gpl), free and run by the worker
+itself: no service sees or keeps the text, and dubbing costs nothing but CPU (a 45-minute video:
+about a minute on an M-series Mac, a few minutes on the server). Each voice (~60 MB) is
+downloaded once into the work volume the first time its language is dubbed. One voice per
+language is set in `VOICES` in `backend/app/dubbing.py`; Croatian, Malay, Tagalog and
+Chinese (traditional) have no Piper voice, and Chinese, Japanese and Thai need extra packages,
+so they aren't offered yet.
+
+### Song lyrics
+
+Songs are transcribed too: each sung line is its own transcript line, marked as sung (♪ on the
+page and in the subtitles), translated like the rest, and not dubbed. For well-known songs
+Gemini may refuse to repeat the lyrics word for word; the line then gets a short paraphrase of
+what it says, starting with "(paraphrased)". Videos analysed before this change have no lyrics
+in their transcript; reprocess a video (Processing page, as admin) to get them.
 
 ## Email alerts
 

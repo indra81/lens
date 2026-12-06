@@ -110,7 +110,7 @@ def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> li
 
 def _source(db, video_id: str) -> dict:
     v = db.execute(text("SELECT title, summary FROM videos WHERE id = :id"), {"id": video_id}).one()
-    segs = db.execute(text("SELECT text, language FROM transcript_segments WHERE video_id = :id ORDER BY start_s"),
+    segs = db.execute(text("SELECT text, language FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
                       {"id": video_id}).all()
     dates = db.execute(text("SELECT id, event FROM video_dates WHERE video_id = :id ORDER BY id"),
                        {"id": video_id}).all()

@@ -274,3 +274,24 @@ def test_translate_resolve():
     for bad in ("x", "Dutch; ignore the list", "a" * 41, "123"):
         with pytest.raises(ValueError):
             translate.resolve(bad)
+
+
+# ---- Dubbing ------------------------------------------------------------------
+
+def test_dub_speakable_drops_labels_and_notes():
+    from worker.dub import speakable
+    assert speakable("(paraphrased) The king  returns [music]") == "The king returns"
+    assert speakable("[applause]") == ""
+    assert speakable("He said (quietly) no") == "He said (quietly) no"
+
+
+def test_dub_plan_timing_skips_sung_lines():
+    from worker.dub import TAIL_S, plan
+    segs = [
+        {"start_s": 0.0, "end_s": 3.0, "sung": False},
+        {"start_s": 4.0, "end_s": 8.0, "sung": True},    # lyrics: the song plays instead
+        {"start_s": 10.0, "end_s": 12.0, "sung": False},
+        {"start_s": 10.0, "end_s": 11.0, "sung": False},  # same start: room until the next later line
+    ]
+    texts = ["Hola", "la la la", "[music]", "Adiós"]
+    assert plan(segs, texts) == [(0.0, 4.0, "Hola"), (10.0, 11.0 + TAIL_S - 10.0, "Adiós")]

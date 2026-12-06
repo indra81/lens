@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # New translations started per 24 hours (each costs Gemini credits). Saved ones are free.
     translations_per_member_per_day: int = 10
     translations_per_day: int = 40
+    # New dubs started per 24 hours (each takes the worker a few minutes of CPU). Saved ones are free.
+    dubs_per_member_per_day: int = 5
+    dubs_per_day: int = 20
     # Searches by meaning per member per minute (each one runs the local embedding model).
     semantic_searches_per_minute: int = 20
     # The API's own documentation pages (/api/docs); on in local development only.

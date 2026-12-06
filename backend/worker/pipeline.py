@@ -281,8 +281,9 @@ TRANSCRIBE_SCHEMA = {
                     "text": {"type": "STRING"},
                     "language": {"type": "STRING", "description": "ISO 639-1 code"},
                     "translation": {"type": "STRING", "description": "English translation, empty if English"},
+                    "sung": {"type": "BOOLEAN", "description": "true for song lyrics (sung), false for speech"},
                 },
-                "required": ["start", "end", "text", "language", "translation"],
+                "required": ["start", "end", "text", "language", "translation", "sung"],
             },
         },
         "music": {
@@ -302,9 +303,11 @@ TRANSCRIBE_SCHEMA = {
     "required": ["segments", "music"],
 }
 
-TRANSCRIBE_PROMPT = """Transcribe all speech in this audio clip.
+TRANSCRIBE_PROMPT = """Transcribe all speech and singing in this audio clip.
 
 - One segment per sentence or short phrase, at most about 15 seconds long.
+- Songs matter: the lyrics were chosen on purpose. Transcribe sung words too, one segment per
+  sung line, with sung true (speech: sung false). Repeated choruses each get their own segments.
 - start and end are MM:SS from the start of THIS clip.
 - text is exactly what is said, in the spoken language. Do not summarise.
 - language is the ISO 639-1 code of the spoken language (for example en, es, nl; pap for Papiamento).
@@ -315,8 +318,16 @@ TRANSCRIBE_PROMPT = """Transcribe all speech in this audio clip.
   you are certain which recording it is; otherwise leave them empty."""
 
 
+# When Gemini declines to repeat lyrics word for word (its recitation check on well-known songs):
+# keep what each sung line says, in its own words, so the meaning of the song isn't lost.
+PARAPHRASE_LYRICS = """
+- Do NOT write out song lyrics word for word. For each sung line, give a short paraphrase of what
+  it says (in the sung language), starting the text with "(paraphrased)", with sung true.
+- If a passage is a well-known speech, broadcast or recording, transcribe it in your own
+  shortened words instead of verbatim, starting the text with "(paraphrased)"."""
+
 NO_LYRICS = """
-- Do NOT write out song lyrics: give a sung part as one segment with text "[music]".
+- Do NOT write out song lyrics: give a sung part as one segment with text "[music]" and sung true.
 - If a passage is a well-known speech, broadcast or recording, transcribe it in your own
   shortened words instead of verbatim, starting the text with "(paraphrased)"."""
 
@@ -324,6 +335,11 @@ NO_LYRICS = """
 def transcribe(ctx: Context) -> None:
     with engine.begin() as db:
         db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
+        # Saved translations and dubs follow the old transcript line by line: they go with it.
+        db.execute(text("DELETE FROM video_translations WHERE video_id = :id"), {"id": ctx.id})
+        db.execute(text("DELETE FROM video_dubs WHERE video_id = :id"), {"id": ctx.id})
+    for f in (Path(settings.media_dir) / ctx.id).glob("dub-*.m4a"):
+        f.unlink(missing_ok=True)
     ctx.music = []
     if not ctx.audio_path.exists():
         return
@@ -348,14 +364,20 @@ def transcribe(ctx: Context) -> None:
             result = gemini.generate_json([audio, TRANSCRIBE_PROMPT], TRANSCRIBE_SCHEMA, ctx.usage,
                                           "transcribe", max_output_tokens=16384)
         except gemini.GeminiRefused as exc:
-            # Usually song lyrics or a broadcast Gemini won't repeat word for word.
-            log.warning("transcript %s-%s: %s; retrying without lyrics", mmss(offset), mmss(offset + length), exc)
-            try:
-                result = gemini.generate_json([audio, TRANSCRIBE_PROMPT + NO_LYRICS], TRANSCRIBE_SCHEMA,
-                                              ctx.usage, "transcribe", max_output_tokens=16384)
-            except gemini.GeminiRefused:
-                log.warning("transcript %s-%s skipped (declined twice)", mmss(offset), mmss(offset + length))
-                result = {}
+            # Usually song lyrics or a broadcast Gemini won't repeat word for word: ask for the
+            # lyrics paraphrased, and as a last resort without them.
+            log.warning("transcript %s-%s: %s; retrying with lyrics paraphrased", mmss(offset),
+                        mmss(offset + length), exc)
+            result = {}
+            for extra in (PARAPHRASE_LYRICS, NO_LYRICS):
+                try:
+                    result = gemini.generate_json([audio, TRANSCRIBE_PROMPT + extra], TRANSCRIBE_SCHEMA,
+                                                  ctx.usage, "transcribe", max_output_tokens=16384)
+                    break
+                except gemini.GeminiRefused:
+                    log.warning("transcript %s-%s: declined again", mmss(offset), mmss(offset + length))
+            else:
+                log.warning("transcript %s-%s skipped (declined three times)", mmss(offset), mmss(offset + length))
         for s in result.get("segments", []):
             start, end, words = parse_ts(s.get("start")), parse_ts(s.get("end")), (s.get("text") or "").strip()
             if start is None or not words:
@@ -370,6 +392,7 @@ def transcribe(ctx: Context) -> None:
                 "text": words,
                 "language": language,
                 "translation": translation if translation and language != "en" and translation != words else None,
+                "sung": bool(s.get("sung")),
             })
         for m in result.get("music", []):
             start, end = parse_ts(m.get("start")), parse_ts(m.get("end"))
@@ -382,8 +405,8 @@ def transcribe(ctx: Context) -> None:
         with engine.begin() as db:
             db.execute(
                 text(
-                    "INSERT INTO transcript_segments (video_id, start_s, end_s, text, language, translation)"
-                    " VALUES (:id, :start, :end, :text, :language, :translation)"
+                    "INSERT INTO transcript_segments (video_id, start_s, end_s, text, language, translation, sung)"
+                    " VALUES (:id, :start, :end, :text, :language, :translation, :sung)"
                 ),
                 rows,
             )

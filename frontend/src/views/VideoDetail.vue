@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, formatWhen, type Frame, type Translation, type TranslationList, type VideoDate, type VideoDetail } from '../api'
+import { api, formatTime, formatWhen, type DubList, type Frame, type Translation, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -155,11 +155,164 @@ async function redoTranslation() {
   await showTranslation(lang)
 }
 
+// ---- Subtitles and text on screen --------------------------------------------------------
+// The player's own text tracks, so they also show in full screen. Subtitles: the translated
+// lines when a translation is shown, else the English translation or the words as spoken; on by
+// default only with a translation. Text on screen: its translation, shown at the top of the
+// picture while that text is visible; only with a translation (otherwise it's on screen already).
+const SUBS_KEY = 'lens.subtitles'
+const SCREEN_KEY = 'lens.screenText'
+const subsPref = ref(localStorage.getItem(SUBS_KEY))  // 'on' | 'off' | null (default)
+const subsOn = computed(() => (subsPref.value ? subsPref.value === 'on' : !!shown.value))
+const screenTextOn = ref(localStorage.getItem(SCREEN_KEY) !== 'off')
+const screenTexts = computed(() => video.value?.frames.filter((f) => f.has_text && f.ocr_text) ?? [])
+let subsTrack: TextTrack | null = null
+let screenTrack: TextTrack | null = null
+
+function toggleSubs() {
+  subsPref.value = subsOn.value ? 'off' : 'on'
+  localStorage.setItem(SUBS_KEY, subsPref.value)
+}
+function toggleScreenText() {
+  screenTextOn.value = !screenTextOn.value
+  localStorage.setItem(SCREEN_KEY, screenTextOn.value ? 'on' : 'off')
+}
+
+function fillTrack(track: TextTrack, cues: VTTCue[]) {
+  while (track.cues?.length) track.removeCue(track.cues[0])
+  for (const c of cues) track.addCue(c)
+}
+
+function updateTracks() {
+  const p = player.value
+  const v = video.value
+  if (!p || !v) return
+  // Tracks added from script can't be removed, so there are two, refilled on every change.
+  subsTrack ??= p.addTextTrack('subtitles', 'Subtitles')
+  screenTrack ??= p.addTextTrack('captions', 'Text on screen')
+  fillTrack(subsTrack, v.transcript.map((s, i) => {
+    const words = shown.value ? (shown.value.segments[i] ?? s.text) : (s.translation || s.text)
+    return new VTTCue(s.start_s, Math.max(s.end_s, s.start_s + 1), s.sung ? `♪ ${words} ♪` : words)
+  }))
+  const frames = screenTexts.value
+  fillTrack(screenTrack, frames.map((f, k) => {
+    const next = frames[k + 1]?.t_s ?? Infinity
+    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 6, next)), (ocrText(f) ?? '').slice(0, 300))
+    cue.line = 0  // top of the picture, clear of the subtitles
+    return cue
+  }))
+  subsTrack.mode = subsOn.value ? 'showing' : 'hidden'
+  screenTrack.mode = screenTextOn.value && shown.value ? 'showing' : 'hidden'
+}
+watch([video, shown, subsOn, screenTextOn, player], updateTracks)
+
+// ---- Dubbed audio ----------------------------------------------------------------------------
+// A translated voice track made once per language by the worker (local voices, no Gemini), then
+// saved for everyone. It plays alongside the video, kept in step with it; the video's own sound
+// is turned down meanwhile, and back up while a song plays (sung lines aren't dubbed).
+const DUB_KEY = 'lens.dub'
+const DUCKED = 0.2  // the original sound under the dub
+const dubs = ref<DubList | null>(null)
+const dubAudio = ref<HTMLAudioElement | null>(null)
+const dubOn = ref(localStorage.getItem(DUB_KEY) === 'on')
+const dubError = ref('')
+let dubTimer: ReturnType<typeof setTimeout> | undefined
+const dub = computed(() => (tr.value ? dubs.value?.dubs[tr.value.lang] ?? null : null))
+const canDub = computed(() => !!shown.value && !!tr.value && !!dubs.value?.languages.includes(tr.value.lang))
+const dubPlaying = computed(() => dubOn.value && dub.value?.status === 'done' && !!dub.value.url)
+
+async function loadDubs() {
+  dubs.value = await api.dubs(props.id)
+  for (const d of Object.values(dubs.value.dubs)) followDub(d.lang)
+}
+
+function followDub(lang: string) {
+  const d = dubs.value?.dubs[lang]
+  if (!d || (d.status !== 'queued' && d.status !== 'working')) return
+  clearTimeout(dubTimer)
+  dubTimer = setTimeout(async () => {
+    try {
+      if (dubs.value) dubs.value.dubs[lang] = await api.dub(props.id, lang)
+      followDub(lang)
+    } catch (e) {
+      dubError.value = String(e)
+    }
+  }, 4000)
+}
+
+async function makeDub(again = false) {
+  const lang = tr.value?.lang
+  if (!lang || !dubs.value) return
+  dubError.value = ''
+  try {
+    if (again) await api.deleteDub(props.id, lang)
+    dubs.value.dubs[lang] = await api.requestDub(props.id, lang)
+    setDub(true)
+    followDub(lang)
+  } catch (e) {
+    dubError.value = String(e)
+  }
+}
+
+function setDub(on: boolean) {
+  dubOn.value = on
+  localStorage.setItem(DUB_KEY, on ? 'on' : 'off')
+  syncDub(true)
+}
+
+// The video's sound goes through a Web Audio gain to turn it down. Made on first use, after the
+// member has clicked something: browsers keep audio off until then.
+let audioCtx: AudioContext | null = null
+let duckGain: GainNode | null = null
+function ensureDucking() {
+  if (audioCtx || !player.value) return
+  try {
+    audioCtx = new AudioContext()
+    duckGain = audioCtx.createGain()
+    audioCtx.createMediaElementSource(player.value).connect(duckGain).connect(audioCtx.destination)
+  } catch {
+    audioCtx = null  // no Web Audio: the dub plays over the full original sound
+  }
+}
+
+function setDucking(level: number) {
+  if (!audioCtx || !duckGain) return
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
+  duckGain.gain.setTargetAtTime(level, audioCtx.currentTime, 0.15)
+}
+
+function syncDub(force = false) {
+  const p = player.value
+  const a = dubAudio.value
+  if (!p) return
+  if (!dubPlaying.value || !a) {
+    if (a && !a.paused) a.pause()
+    setDucking(1)
+    return
+  }
+  a.playbackRate = p.playbackRate
+  a.volume = p.volume
+  a.muted = p.muted
+  if (force || Math.abs(a.currentTime - p.currentTime) > 0.3) a.currentTime = p.currentTime
+  const playing = !p.paused && !p.seeking && p.readyState >= 3
+  if (playing) {
+    ensureDucking()
+    if (a.paused) a.play().catch(() => {})
+  } else if (!a.paused) {
+    a.pause()
+  }
+  const t = p.currentTime
+  const singing = video.value?.transcript.some((s) => s.sung && t >= s.start_s && t < s.end_s)
+  setDucking(singing ? 1 : DUCKED)
+}
+watch(dubPlaying, () => syncDub(true))
+
 async function load() {
   try {
     const [v, s] = await Promise.all([api.video(props.id), api.streamUrl(props.id)])
     api.videoDates(props.id).then((d) => (dates.value = d)).catch(() => {})
     loadTranslations().catch(() => {})
+    loadDubs().catch(() => {})
     video.value = v
     streamUrl.value = s.url
     const t = Number(route.query.t)
@@ -181,6 +334,7 @@ let lastTick = 0  // when the position last moved, to tell whether it was playin
 function onTime() {
   const t = player.value?.currentTime ?? 0
   now.value = t
+  syncDub()
   if (t > 0) {
     lastPos = t
     lastTick = Date.now()
@@ -255,7 +409,11 @@ async function deleteNote(id: number) {
 }
 
 onMounted(load)
-onUnmounted(() => clearTimeout(pollTimer))
+onUnmounted(() => {
+  clearTimeout(pollTimer)
+  clearTimeout(dubTimer)
+  audioCtx?.close().catch(() => {})
+})
 </script>
 
 <template>
@@ -274,7 +432,15 @@ onUnmounted(() => clearTimeout(pollTimer))
           class="player"
           @timeupdate="onTime"
           @error="renewStream"
+          @play="syncDub(true)"
+          @pause="syncDub()"
+          @seeked="syncDub(true)"
+          @waiting="syncDub()"
+          @playing="syncDub(true)"
+          @ratechange="syncDub()"
+          @volumechange="syncDub()"
         />
+        <audio v-if="dub?.url" ref="dubAudio" :src="dub.url" preload="auto" @error="loadDubs().catch(() => {})" />
       </div>
 
       <!-- Series: where this video sits, with previous / next -->
@@ -365,6 +531,42 @@ onUnmounted(() => clearTimeout(pollTimer))
           <template v-if="me.isAdmin"> · <a href="#" class="text-primary" @click.prevent="redoTranslation">Translate again</a></template>
         </span>
       </div>
+      <!-- Player extras: subtitles, translated text on screen, dubbed audio -->
+      <div v-if="video.transcript.length" class="d-flex flex-wrap align-center ga-2 mb-2">
+        <v-chip :color="subsOn ? 'primary' : undefined" :variant="subsOn ? 'flat' : 'outlined'" prepend-icon="mdi-subtitles-outline" size="small" @click="toggleSubs">
+          Subtitles
+        </v-chip>
+        <v-chip v-if="shown && screenTexts.length" :color="screenTextOn ? 'primary' : undefined" :variant="screenTextOn ? 'flat' : 'outlined'" prepend-icon="mdi-text-box-outline" size="small" @click="toggleScreenText">
+          Text on screen
+        </v-chip>
+        <template v-if="canDub">
+          <v-chip
+            v-if="dub?.status === 'done'"
+            :color="dubOn ? 'primary' : undefined"
+            :variant="dubOn ? 'flat' : 'outlined'"
+            prepend-icon="mdi-account-voice"
+            size="small"
+            @click="setDub(!dubOn)"
+          >
+            Dubbed audio
+          </v-chip>
+          <span v-else-if="dub?.status === 'queued' || dub?.status === 'working'" class="text-body-2 text-medium-emphasis">
+            <v-progress-circular indeterminate size="16" width="2" class="mr-1" />
+            <template v-if="dub.status === 'queued'">Dubbing: waiting for the worker</template>
+            <template v-else>Dubbing<template v-if="dub.parts_total">: line {{ dub.parts_done }} of {{ dub.parts_total }}</template></template>
+          </span>
+          <v-chip v-else variant="outlined" prepend-icon="mdi-account-voice" size="small" @click="makeDub()">
+            Make dubbed audio
+          </v-chip>
+          <a v-if="me.isAdmin && dub?.status === 'done'" href="#" class="text-caption text-primary" @click.prevent="makeDub(true)">Dub again</a>
+        </template>
+      </div>
+      <v-alert v-if="dub?.status === 'failed' && canDub" type="warning" variant="tonal" density="compact" class="mb-2">
+        {{ dub.error }}
+      </v-alert>
+      <v-alert v-if="dubError" type="warning" variant="tonal" density="compact" closable class="mb-2" @click:close="dubError = ''">
+        {{ dubError }}
+      </v-alert>
       <v-alert v-if="trError" type="warning" variant="tonal" density="compact" closable class="mb-2" @click:close="trError = ''">
         {{ trError }}
       </v-alert>
@@ -584,9 +786,10 @@ onUnmounted(() => clearTimeout(pollTimer))
             @click="seek(s.start_s)"
           >
             <span class="seg-time">{{ formatTime(s.start_s) }}</span>
-            <span v-if="shown" dir="auto">{{ shown.segments[i] ?? s.text }}</span>
+            <v-icon v-if="s.sung" icon="mdi-music-note" size="x-small" class="mr-1" title="Sung" />
+            <span v-if="shown" dir="auto" :class="{ sung: s.sung }">{{ shown.segments[i] ?? s.text }}</span>
             <template v-else>
-              <span>{{ s.text }}</span>
+              <span :class="{ sung: s.sung }">{{ s.text }}</span>
               <em v-if="s.translation" class="translation">{{ s.translation }}</em>
             </template>
           </div>
@@ -598,5 +801,6 @@ onUnmounted(() => clearTimeout(pollTimer))
 
 <style scoped>
 .translate-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
+.sung { font-style: italic; }
 .date-when { width: 130px; flex-shrink: 0; font-weight: 600; font-size: 0.875rem; }
 </style>
