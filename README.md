@@ -327,13 +327,20 @@ switches for the player: black with white text when on, white with black text wh
   once ready. The worker saves it as `<media>/<video id>/dub-<lang>.m4a`
   (about 1 MB per 5 minutes). Everyone after gets the saved file. Admins see **Dub again**.
 
-The voices are [Piper](https://github.com/OHF-Voice/piper1-gpl), free and run by the worker
-itself: no service sees or keeps the text, and dubbing costs nothing but CPU (a 45-minute video:
-about a minute on an M-series Mac, a few minutes on the server). Each voice (~60 MB) is
-downloaded once into the work volume the first time its language is dubbed. One voice per
-language is set in `VOICES` in `backend/app/dubbing.py`; Croatian, Malay, Tagalog and
-Chinese (traditional) have no Piper voice, and Chinese, Japanese and Thai need extra packages,
-so they aren't offered yet.
+The voice is Google Cloud Text-to-Speech (`DUB_ENGINE=google`, the default): natural
+Chirp 3 HD voices, called with the Drive service account. Enable the **Cloud Text-to-Speech API**
+in that service account's Google Cloud project (billing on). The first million characters a
+month are free, then about $30 per million (a 76-minute talk is about 22,000 characters, so
+about $0.65 once the free allowance is used); under Google Cloud's terms the text is not used to
+train models. `DUB_GOOGLE_VOICE` picks the Chirp 3 HD voice (default `Charon`) where a language
+has it. Lines too long for their time are first shortened by Gemini (a fraction of a cent).
+
+[Piper](https://github.com/OHF-Voice/piper1-gpl) is the fallback: free, run by the worker itself,
+but robotic. It is used when `DUB_ENGINE=piper`, when Google fails (API off, no service
+account) or has no voice for the language. Each Piper voice (~60 MB) is downloaded once into the
+work volume; one voice per language is set in `VOICES` in `backend/app/dubbing.py`. The
+languages offered for dubbing are those with a Piper voice. The dub records which voice made it
+(`video_dubs.voice`, `google:<voice>` for Google).
 
 ### Song lyrics
 
@@ -634,7 +641,7 @@ make github-secrets
 | Kind | Names |
 |---|---|
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
+| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL`, `DUB_ENGINE`, `DUB_GOOGLE_VOICE`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
 `ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
 [Email alerts](#email-alerts). `GEMINI_TRANSLATE_MODEL` (optional, default `gemini-3.5-flash`) is the model for translations: Flash-Lite, the default for

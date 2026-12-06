@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Translations: the full Flash model. Flash-Lite turned statements into questions and once
     # translated "atone" as "kissed"; Flash costs ~4x as much, still ~$0.14 for a 76-minute video.
     gemini_translate_model: str = "gemini-3.5-flash"
+    # Dub voices (worker/voices.py): "google" (Chirp 3 HD, falls back to Piper) or "piper".
+    dub_engine: str = "google"
+    dub_google_voice: str = "Charon"  # the Chirp 3 HD voice to prefer, where a language has it
     app_name: str = "Lens"
     # Optional, free at https://acoustid.org/new-application: names the music in videos.
     acoustid_api_key: str = ""

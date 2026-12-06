@@ -1,6 +1,6 @@
 """Makes dubbed audio tracks (see app/dubbing.py): the worker takes a requested dub, speaks each
-translated transcript line with a local Piper voice at the moment the line was said, and saves
-the result as an AAC file in the media folder.
+translated transcript line at the moment the line was said, and saves the result as an AAC file
+in the media folder. The voice is Google's Chirp 3 HD or local Piper (worker/voices.py).
 
 Timing: a line may use the time until the next line starts. A spoken translation that is longer
 is said faster (at most a third), and if it still doesn't fit, the next line waits for it; the
@@ -12,9 +12,10 @@ the speaker (a Dutch test: 24% more text, and Piper 15 characters a second again
 for their time are first rewritten shorter by Gemini (text only, a fraction of a cent a video);
 the subtitles keep the full translation.
 
-Speed: the remaining difference is made up by speaking faster; the speed of each line is guessed
-before speaking it, from the voice's seconds per character so far. Speaking every line twice
-(once to measure, once faster) made dubs ~40% slower; now only a badly guessed line is redone.
+Speed: the remaining difference is made up by speaking faster; the speed of each line is set
+before speaking it, from the voice's characters per second (measured on the first lines).
+Speaking every line twice (once to measure, once faster) made dubs ~40% slower; now only a badly
+guessed line is redone. Google voices speak several lines at once.
 """
 
 import json
@@ -29,7 +30,7 @@ from sqlalchemy import text
 from app import dubbing, translate
 from app.config import settings
 from app.db import engine
-from worker import gemini
+from worker import gemini, voices
 
 log = logging.getLogger("worker.dub")
 
@@ -150,7 +151,7 @@ def _update(video_id, lang: str, **values) -> None:
 
 # ---- Making the track -------------------------------------------------------------
 
-def load_voice(name: str):
+def load_voice(name: str) -> voices.PiperSpeaker:
     from piper_tts import PiperVoice  # only the worker needs Piper loaded
     from piper_tts.download_voices import download_voice
 
@@ -160,20 +161,48 @@ def load_voice(name: str):
         log.info("downloading Piper voice %s", name)
         name = download_voice(name, VOICE_DIR)
         model = VOICE_DIR / f"{name}.onnx"
-    return PiperVoice.load(model)
+    return voices.PiperSpeaker(PiperVoice.load(model), name)
 
 
-def _speak(voice, words: str, length_scale: float | None = None) -> bytes:
-    from piper_tts import SynthesisConfig
+def choose_speaker(lang: str):
+    """The voice for a dub: Google when DUB_ENGINE=google and it has one for the language (and
+    works), else Piper. None when neither has a voice."""
+    if settings.dub_engine == "google":
+        try:
+            speaker = voices.google_speaker(lang)
+            if speaker:
+                return speaker
+            log.info("no Google voice for %s, using Piper", lang)
+        except voices.GoogleTTSError as exc:
+            log.warning("Google Text-to-Speech unavailable, using Piper: %s", exc)
+    name = dubbing.VOICES.get(lang)
+    return load_voice(name) if name else None
 
-    config = SynthesisConfig(length_scale=length_scale) if length_scale else None
-    return b"".join(chunk.audio_int16_bytes for chunk in voice.synthesize(words, config))
 
-
-def voice_speed(voice, lines: list[tuple[float, float, str]]) -> float:
+def voice_speed(speaker, lines: list[tuple[float, float, str]]) -> float:
     """The voice's characters per second at normal speed, measured on the first lines."""
     sample = " ".join(words for _, _, words in lines[:12])[:600]
-    return len(sample) / max(len(_speak(voice, sample)) / 2 / voice.config.sample_rate, 0.1)
+    return len(sample) / max(len(speaker.speak(sample)) / 2 / speaker.sample_rate, 0.1)
+
+
+def speak_all(speaker, jobs: list[tuple[str, float]], progress=lambda done: None) -> list[bytes]:
+    """Speaks (words, speed) pairs, several at once when the voice allows it, in order."""
+    out: list[bytes] = [b""] * len(jobs)
+    if speaker.parallel <= 1:
+        for i, (words, speed) in enumerate(jobs):
+            out[i] = speaker.speak(words, speed)
+            if (i + 1) % PROGRESS_EVERY == 0:
+                progress(i + 1)
+        return out
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    with ThreadPoolExecutor(speaker.parallel) as pool:
+        futures = {pool.submit(speaker.speak, words, speed): i for i, (words, speed) in enumerate(jobs)}
+        for done, f in enumerate(as_completed(futures), 1):
+            out[futures[f]] = f.result()
+            if done % PROGRESS_EVERY == 0:
+                progress(done)
+    return out
 
 
 def _write_silence(pipe, samples: int) -> None:
@@ -184,11 +213,18 @@ def _write_silence(pipe, samples: int) -> None:
         left -= n
 
 
-def make_track(voice, lines: list[tuple[float, float, str]], out: Path, duration_s: float | None,
-               progress=lambda done: None) -> None:
+def make_track(speaker, lines: list[tuple[float, float, str]], out: Path, duration_s: float | None,
+               chars_per_s: float, progress=lambda done: None) -> None:
     """Speaks the lines into an AAC file at out, as long as the video."""
-    rate = voice.config.sample_rate
-    base_scale = voice.config.length_scale or 1.0
+    rate = speaker.sample_rate
+    scales = [pace(len(words), room, 1 / chars_per_s) for _, room, words in lines]
+    audio = speak_all(speaker, [(words, 1 / sc) for (_, _, words), sc in zip(lines, scales)], progress)
+    # A badly guessed line, still much too long: said again, faster.
+    for i, ((_, room, words), sc) in enumerate(zip(lines, scales)):
+        seconds = len(audio[i]) / 2 / rate
+        if seconds > room * REDO_OVER and sc > MIN_LENGTH_SCALE:
+            audio[i] = speaker.speak(words, 1 / max(MIN_LENGTH_SCALE, sc * room / seconds))
+
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.stem + ".part.m4a")
     proc = subprocess.Popen(
@@ -197,21 +233,12 @@ def make_track(voice, lines: list[tuple[float, float, str]], out: Path, duration
         stdin=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     written = 0  # samples so far
-    chars = spoken = 0.0  # for the voice's seconds per character at normal speed
     try:
-        for n, (start, room, words) in enumerate(lines, 1):
-            scale = pace(len(words), room, spoken / chars if chars else None)
-            audio = _speak(voice, words, base_scale * scale if scale < 1 else None)
-            seconds = len(audio) / 2 / rate
-            chars, spoken = chars + len(words), spoken + seconds / scale
-            if seconds > room * REDO_OVER and scale > MIN_LENGTH_SCALE:
-                audio = _speak(voice, words, base_scale * max(MIN_LENGTH_SCALE, scale * room / seconds))
+        for (start, _, _), pcm in zip(lines, audio):
             at = max(int(start * rate), written)
             _write_silence(proc.stdin, at - written)
-            proc.stdin.write(audio)
-            written = at + len(audio) // 2
-            if n % PROGRESS_EVERY == 0:
-                progress(n)
+            proc.stdin.write(pcm)
+            written = at + len(pcm) // 2
         if duration_s:
             _write_silence(proc.stdin, int(duration_s * rate) - written)
         proc.stdin.close()
@@ -230,9 +257,6 @@ def run(job: dict) -> None:
     """Makes one dub and records the result. Never raises."""
     video_id, lang = job["video_id"], job["lang"]
     try:
-        voice_name = dubbing.VOICES.get(lang)
-        if not voice_name:
-            raise RuntimeError("No voice for this language")
         with engine.connect() as db:
             segments = [dict(r) for r in db.execute(
                 text("SELECT start_s, end_s, sung FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
@@ -248,17 +272,21 @@ def run(job: dict) -> None:
         lines = plan(segments, texts)
         if not lines:
             raise RuntimeError("Nothing to speak: the video has no spoken lines")
-        _update(video_id, lang, parts_total=len(lines), voice=voice_name)
-        voice = load_voice(voice_name)
+        speaker = choose_speaker(lang)
+        if not speaker:
+            raise RuntimeError("No voice for this language")
+        _update(video_id, lang, parts_total=len(lines), voice=speaker.name)
+        speed = voice_speed(speaker, lines)
         if gemini.is_configured():
             usage = gemini.Usage()
-            lines = shorten(lines, voice_speed(voice, lines), translate.resolve(lang)[1], usage)
+            lines = shorten(lines, speed, translate.resolve(lang)[1], usage)
             log.info("dub %s %s: lines shortened, %s", video_id, lang, usage)
         rel = f"{video_id}/{dubbing.file_name(lang)}"
-        make_track(voice, lines, Path(settings.media_dir) / rel, duration,
+        make_track(speaker, lines, Path(settings.media_dir) / rel, duration, speed,
                    progress=lambda done: _update(video_id, lang, parts_done=done))
         _update(video_id, lang, status="done", path=rel, parts_done=len(lines), error=None)
-        log.info("dubbed %s into %s: %d lines", video_id, lang, len(lines))
+        billed = f", {speaker.characters:,} characters billed by Google" if hasattr(speaker, "characters") else ""
+        log.info("dubbed %s into %s with %s: %d lines%s", video_id, lang, speaker.name, len(lines), billed)
     except Exception as exc:  # noqa: BLE001
         log.exception("dubbing %s into %s failed", video_id, lang)
         _update(video_id, lang, status="failed", error=f"Dubbing failed: {exc}"[:500])

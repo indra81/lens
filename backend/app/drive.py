@@ -25,7 +25,7 @@ class DriveError(RuntimeError):
 
 
 SCOPE = "https://www.googleapis.com/auth/drive.readonly"
-_token: dict = {"value": None, "expires": 0.0}
+_tokens: dict[str, dict] = {}  # scope -> {"value", "expires"}
 _token_lock = threading.Lock()
 
 
@@ -37,18 +37,20 @@ def is_configured() -> bool:
     return uses_service_account() or bool(settings.google_drive_api_key)
 
 
-def _access_token() -> str:
-    """OAuth token for the service account, cached until a few minutes before it expires."""
+def _access_token(scope: str = SCOPE) -> str:
+    """OAuth token for the service account, cached until a few minutes before it expires. Other
+    Google services (Text-to-Speech) ask with their own scope."""
     with _token_lock:
-        if _token["value"] and time.time() < _token["expires"] - 300:
-            return _token["value"]
+        token = _tokens.setdefault(scope, {"value": None, "expires": 0.0})
+        if token["value"] and time.time() < token["expires"] - 300:
+            return token["value"]
         with open(settings.google_service_account_file) as f:
             account = json.load(f)
         now = int(time.time())
         assertion = jwt.encode(
             {
                 "iss": account["client_email"],
-                "scope": SCOPE,
+                "scope": scope,
                 "aud": account["token_uri"],
                 "iat": now,
                 "exp": now + 3600,
@@ -65,8 +67,8 @@ def _access_token() -> str:
         if not r.is_success:
             raise DriveError(f"Service account sign-in failed ({r.status_code}): {r.text[:300]}")
         data = r.json()
-        _token.update(value=data["access_token"], expires=time.time() + data.get("expires_in", 3600))
-        return _token["value"]
+        token.update(value=data["access_token"], expires=time.time() + data.get("expires_in", 3600))
+        return token["value"]
 
 
 def _headers(file_id: str | None = None, resource_key: str | None = None) -> dict[str, str]:

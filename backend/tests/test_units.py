@@ -378,3 +378,47 @@ def test_set_line_replaces_one_translated_line():
     for group, key in (("segments", "2"), ("segments", "-1"), ("segments", "x"), ("ocr", "99")):
         with pytest.raises(KeyError):
             set_line(content, group, key, "z")
+
+
+def test_google_voice_choice_prefers_chirp_region_and_named_voice():
+    from worker.voices import pick_voice
+    voices = [
+        {"name": "nl-BE-Chirp3-HD-Charon", "languageCodes": ["nl-BE"]},
+        {"name": "nl-NL-Wavenet-B", "languageCodes": ["nl-NL"]},
+        {"name": "nl-NL-Chirp3-HD-Aoede", "languageCodes": ["nl-NL"]},
+        {"name": "nl-NL-Chirp3-HD-Charon", "languageCodes": ["nl-NL"]},
+        {"name": "cmn-CN-Chirp3-HD-Charon", "languageCodes": ["cmn-CN"]},
+    ]
+    assert pick_voice(voices, "nl", "Charon") == ("nl-NL", "nl-NL-Chirp3-HD-Charon")
+    assert pick_voice(voices, "nl", "Puck") == ("nl-NL", "nl-NL-Chirp3-HD-Aoede")  # no Puck: first Chirp
+    assert pick_voice(voices, "zh", "Charon") == ("cmn-CN", "cmn-CN-Chirp3-HD-Charon")  # by region
+    assert pick_voice(voices, "fi", "Charon") is None
+
+
+def test_pcm_from_wav_drops_the_header():
+    import io, wave
+    from worker.voices import pcm_from_wav
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\x01\x02" * 10)
+    assert pcm_from_wav(buf.getvalue()) == b"\x01\x02" * 10
+
+
+def test_make_track_speaks_in_parallel_and_redoes_bad_guesses(tmp_path, monkeypatch):
+    from worker import dub
+    class Fake:
+        parallel, sample_rate, name = 4, 100, "fake"
+        def __init__(self): self.calls = []
+        def speak(self, words, speed=1.0):
+            self.calls.append((words, round(speed, 2)))
+            seconds = len(words) / 10 / speed * (2 if words == "slow" * 6 else 1)
+            return b"\0\0" * int(seconds * self.sample_rate)
+    fake = Fake()
+    lines = [(0.0, 5.0, "a" * 20), (5.0, 2.0, "b" * 25), (7.0, 2.0, "slow" * 6)]
+    monkeypatch.setattr(dub.subprocess, "Popen", lambda *a, **k: type("P", (), {
+        "stdin": open(tmp_path / "pcm", "wb"), "wait": lambda self: 0, "kill": lambda self: None})())
+    monkeypatch.setattr(dub.os, "replace", lambda a, b: None)
+    dub.make_track(fake, lines, tmp_path / "out.m4a", 10.0, 10.0)
+    assert ("a" * 20, 1.0) in fake.calls                 # fits: normal speed
+    assert ("b" * 25, 1.25) in fake.calls                # 2.5 s into 2 s: 25% faster
+    assert [c for c in fake.calls if c[0] == "slow" * 6] == [("slow" * 6, 1.2), ("slow" * 6, 1.33)]  # said again
