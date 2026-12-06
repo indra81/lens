@@ -48,6 +48,7 @@ server setup, and its nginx needs the Let's Encrypt certificates that only exist
 - Keycloak admin: http://localhost:8180 (user/password from `.env`). Create a user in realm
   `lens` to sign in; new users get the `member` role automatically.
 - The site name comes from `APP_NAME` in `.env` (`npm run dev` reads it; restart it after a change).
+  The login pages use `KEYCLOAK_APP_NAME` when set, otherwise `APP_NAME`.
 - Backend unit tests: `make test`
 - Logs: `make logs`. Database shell: `make psql`. Stop: `make down`.
 
@@ -208,8 +209,8 @@ What protects the site, and what to do when it gets in the way.
 - The limits above are defaults in `backend/app/config.py` (`translations_per_member_per_day`,
   `translations_per_day`, `stream_url_ttl_s`, `semantic_searches_per_minute`) and the nginx
   template; change them there and release.
-- `make keycloak-security` applies the Keycloak settings above (and the site name on the login
-  pages); see below.
+- `make keycloak-security` applies the Keycloak settings above (and the name on the login
+  pages: `KEYCLOAK_APP_NAME`, otherwise `APP_NAME`); see below.
 
 ### Keycloak admin console
 
@@ -585,10 +586,11 @@ make github-secrets
 | Kind | Names |
 |---|---|
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
+| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
 `ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
-[Email alerts](#email-alerts). `OLD_DOMAINS` (optional) lists previous domain names that nginx
+[Email alerts](#email-alerts). `KEYCLOAK_APP_NAME` (optional) is the name on the login pages; without it they show
+`APP_NAME`. `OLD_DOMAINS` (optional) lists previous domain names that nginx
 forwards to the current ones; see [Moving to another domain](#moving-to-another-domain).
 `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` only create Keycloak's first admin; after
 that the admin is managed in Keycloak itself.

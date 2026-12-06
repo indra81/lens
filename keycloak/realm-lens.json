@@ -1,6 +1,6 @@
 {
   "realm": "lens",
-  "displayName": "${APP_NAME}",
+  "displayName": "${KEYCLOAK_APP_NAME}",
   "loginTheme": "lens",
   "enabled": true,
   "sslRequired": "external",

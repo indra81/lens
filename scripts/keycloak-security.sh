@@ -10,7 +10,7 @@
 #     - password policy: at least 10 characters, not the username or email (asked at the next
 #       password change; current passwords keep working)
 #     - brute-force protection: 10 wrong passwords lock the account for a while, growing to 15 min
-#     - the Lens login pages, with the site name from APP_NAME
+#     - the Lens login pages, with the name from KEYCLOAK_APP_NAME (default: APP_NAME)
 #     - two-step sign-in stays optional: members can add an authenticator app themselves
 #       (Account & security in the site's menu). To require it, see README "Security".
 #
@@ -28,6 +28,6 @@ kc_env() { $COMPOSE exec -T keycloak printenv "$1" 2>/dev/null || true; }
 KC_URL="$(kc_env KC_HOSTNAME_ADMIN)"
 [ -n "$KC_URL" ] || { echo "Keycloak is not running, or has no KC_HOSTNAME_ADMIN." >&2; exit 1; }
 
-KC_URL="$KC_URL" APP_NAME="$(kc_env APP_NAME)" \
+KC_URL="$KC_URL" KEYCLOAK_APP_NAME="$(kc_env KEYCLOAK_APP_NAME)" \
 ENV_ADMIN_USER="$(kc_env KC_BOOTSTRAP_ADMIN_USERNAME)" ENV_ADMIN_PASSWORD="$(kc_env KC_BOOTSTRAP_ADMIN_PASSWORD)" \
   python3 scripts/keycloak_admin.py "${@:-security}"

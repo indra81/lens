@@ -8,7 +8,7 @@ Signs in to the master realm as a Keycloak admin. In a terminal it asks for the 
 password and, for an admin with two-step sign-in, the one-time code; without a terminal (the
 deploy) it uses the admin login from .env, passed in by the shell script.
 
-Environment (set by the shell scripts): KC_URL (Keycloak's local admin address), APP_NAME,
+Environment (set by the shell scripts): KC_URL (Keycloak's local admin address), KEYCLOAK_APP_NAME,
 ENV_ADMIN_USER, ENV_ADMIN_PASSWORD.
 """
 
@@ -99,7 +99,7 @@ def security(token: str) -> None:
         "failureFactor": 10,
         "passwordPolicy": "length(10) and notUsername and notEmail",
         "loginTheme": "lens",
-        "displayName": os.environ.get("APP_NAME") or "Lens",
+        "displayName": os.environ.get("KEYCLOAK_APP_NAME") or "Lens",
     })
     update_realm(token, "master", {**lockout, "failureFactor": 5})
     update_realm(token, "master", {}, {"frontendUrl": BASE})

@@ -62,7 +62,8 @@ services:
       JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx448m"
       # Substituted into keycloak/realm-lens.json at import time
       APP_URL: https://${APP_DOMAIN}
-      APP_NAME: ${APP_NAME:-Lens}
+      # Name on the login pages: KEYCLOAK_APP_NAME, otherwise the site's APP_NAME
+      KEYCLOAK_APP_NAME: ${KEYCLOAK_APP_NAME:-${APP_NAME:-Lens}}
       LENS_INGEST_CLIENT_SECRET: ${LENS_INGEST_CLIENT_SECRET}
     volumes:
       - ./keycloak/realm-lens.json:/opt/keycloak/data/import/realm-lens.json:ro
