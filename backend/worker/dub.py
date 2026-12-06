@@ -5,6 +5,10 @@ the result as an AAC file in the media folder.
 Timing: a line may use the time until the next line starts. A spoken translation that is longer
 is said faster (at most a third), and if it still doesn't fit, the next line waits for it; the
 dub catches up at the next pause. Sung lines are skipped: the page lets the original song play.
+
+Speed: most translations run longer than the original, so the speed of each line is guessed
+before speaking it, from the voice's seconds per character so far. Speaking every line twice
+(once to measure, once faster) made dubs ~40% slower; now only a badly guessed line is redone.
 """
 
 import logging
@@ -23,6 +27,7 @@ log = logging.getLogger("worker.dub")
 
 VOICE_DIR = Path(settings.work_dir) / "piper-voices"  # downloaded once, kept on the work volume
 MIN_LENGTH_SCALE = 0.75  # speak at most a third faster to fit a line in its time
+REDO_OVER = 1.15         # a line still this much too long after the guess is said again, faster
 TAIL_S = 1.5             # the last line may run this far past its end
 PROGRESS_EVERY = 20      # lines between progress updates
 SILENCE_CHUNK = b"\0" * (1 << 20)
@@ -50,6 +55,14 @@ def plan(segments: list[dict], texts: list[str]) -> list[tuple[float, float, str
         room = (nxt if nxt is not None else seg["end_s"] + TAIL_S) - seg["start_s"]
         lines.append((seg["start_s"], max(room, 0.3), words))
     return lines
+
+
+def pace(chars: int, room: float, seconds_per_char: float | None) -> float:
+    """How much faster to speak a line (1 = normal, down to MIN_LENGTH_SCALE) so that it fits
+    its room, guessed from the voice's speed so far (None: not known yet, speak normally)."""
+    if not seconds_per_char or chars * seconds_per_char <= room:
+        return 1.0
+    return max(MIN_LENGTH_SCALE, room / (chars * seconds_per_char))
 
 
 # ---- Queue ---------------------------------------------------------------------
@@ -122,12 +135,15 @@ def make_track(voice, lines: list[tuple[float, float, str]], out: Path, duration
         stdin=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     written = 0  # samples so far
+    chars = spoken = 0.0  # for the voice's seconds per character at normal speed
     try:
         for n, (start, room, words) in enumerate(lines, 1):
-            audio = _speak(voice, words)
+            scale = pace(len(words), room, spoken / chars if chars else None)
+            audio = _speak(voice, words, base_scale * scale if scale < 1 else None)
             seconds = len(audio) / 2 / rate
-            if seconds > room:
-                audio = _speak(voice, words, base_scale * max(MIN_LENGTH_SCALE, room / seconds))
+            chars, spoken = chars + len(words), spoken + seconds / scale
+            if seconds > room * REDO_OVER and scale > MIN_LENGTH_SCALE:
+                audio = _speak(voice, words, base_scale * max(MIN_LENGTH_SCALE, scale * room / seconds))
             at = max(int(start * rate), written)
             _write_silence(proc.stdin, at - written)
             proc.stdin.write(audio)

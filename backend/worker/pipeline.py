@@ -40,7 +40,10 @@ FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
 # that didn't really change are dropped afterwards by the perceptual hash (FRAME_DUPLICATE_BITS).
 FRAME_SCENE_CHANGE = 0.06
 FRAME_DUPLICATE_BITS = 6     # frames whose perceptual hashes differ by fewer bits are dropped
-MAX_FRAMES = 150             # long videos: spread this many frames evenly
+# Long videos keep this many frames, spread evenly: 150, or 5 a minute if that is more (a 76-minute
+# talk of scrolling text slides had ~600 distinct frames, and 150 skipped its first minute of slides).
+MAX_FRAMES = 150
+MAX_FRAMES_PER_MINUTE = 5
 FRAMES_PER_CALL = 12
 FRAME_SAVE_WIDTH = 1280      # screenshots of frames with text
 FRAME_SEND_WIDTH = 768       # what Gemini sees (cheaper, still readable)
@@ -132,6 +135,11 @@ def spread(items: list, limit: int) -> list:
         return items
     step = (len(items) - 1) / (limit - 1)
     return [items[round(i * step)] for i in range(limit)]
+
+
+def frame_limit(duration_s: float) -> int:
+    """How many frames a video of this length keeps (see MAX_FRAMES)."""
+    return max(MAX_FRAMES, round((duration_s or 0) / 60 * MAX_FRAMES_PER_MINUTE))
 
 
 def dhash(img: Image.Image) -> int:
@@ -267,7 +275,7 @@ def extract_keyframes(ctx: Context) -> None:
             continue
         kept.append(kf)
         last_hash = h
-    ctx.keyframes = spread(kept, MAX_FRAMES)
+    ctx.keyframes = spread(kept, frame_limit(ctx.duration))
     log.info("keyframes: %d decoded, %d distinct, %d kept", len(frames), len(kept), len(ctx.keyframes))
 
 

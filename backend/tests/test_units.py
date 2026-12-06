@@ -295,3 +295,17 @@ def test_dub_plan_timing_skips_sung_lines():
     ]
     texts = ["Hola", "la la la", "[music]", "Adiós"]
     assert plan(segs, texts) == [(0.0, 4.0, "Hola"), (10.0, 11.0 + TAIL_S - 10.0, "Adiós")]
+
+
+def test_dub_pace_guesses_speed_from_voice_so_far():
+    from worker.dub import MIN_LENGTH_SCALE, pace
+    assert pace(40, 2.0, None) == 1.0            # first line: speed not known yet
+    assert pace(20, 2.0, 0.08) == 1.0            # 1.6 s fits in 2 s
+    assert pace(25, 1.8, 0.08) == 0.9            # 2.0 s into 1.8 s: a little faster
+    assert pace(100, 2.0, 0.08) == MIN_LENGTH_SCALE  # never more than a third faster
+
+
+def test_frame_limit_grows_with_length():
+    from worker.pipeline import MAX_FRAMES, frame_limit
+    assert frame_limit(0) == frame_limit(20 * 60) == MAX_FRAMES
+    assert frame_limit(76 * 60) == 380
