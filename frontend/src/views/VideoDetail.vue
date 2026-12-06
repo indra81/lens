@@ -578,7 +578,7 @@ onUnmounted(() => {
         </v-btn>
       </div>
       <!-- What is happening: translation and dub progress, notes, admin actions -->
-      <div v-if="tr" class="text-caption text-medium-emphasis mb-2">
+      <div v-if="tr" class="text-caption text-medium-emphasis">
         <template v-if="tr.status === 'working'">
           <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
           Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
@@ -605,7 +605,7 @@ onUnmounted(() => {
         {{ trError }}
       </v-alert>
 
-      <p v-if="shown?.summary || video.summary" class="text-body-1 mb-3" dir="auto">{{ shown?.summary || video.summary }}</p>
+      <p v-if="shown?.summary || video.summary" class="text-body-1 mt-4 mb-3" dir="auto">{{ shown?.summary || video.summary }}</p>
 
       <!-- Tags: AI tags, member tags (removable by their author or an admin), add a tag -->
       <div class="d-flex flex-wrap align-center ga-2 mb-2">
