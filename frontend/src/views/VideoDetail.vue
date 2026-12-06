@@ -221,7 +221,7 @@ const DUB_KEY = 'lens.dub'
 const DUCKED = 0.2  // the original sound under the dub
 const dubs = ref<DubList | null>(null)
 const dubAudio = ref<HTMLAudioElement | null>(null)
-const dubOn = ref(localStorage.getItem(DUB_KEY) === 'on')
+const dubOn = ref(localStorage.getItem(DUB_KEY) !== 'off')  // on by default: a saved dub plays
 const dubError = ref('')
 let dubTimer: ReturnType<typeof setTimeout> | undefined
 const dub = computed(() => (tr.value ? dubs.value?.dubs[tr.value.lang] ?? null : null))

@@ -30,7 +30,7 @@ restart: ## Recreate api and worker so they pick up .env changes (also starts a 
 status: ## Processing progress: done, left, speed, current video, failures
 	@docker compose exec api python -m app.cli status
 
-reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all to redo every video]
+reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all: every video; ARGS=--with-music: videos with songs]
 	@docker compose exec api python -m app.cli reprocess $(ARGS)
 
 retag: ## Summary and tags again for every analysed video, from stored data (no downloads; ~$0.004 each)

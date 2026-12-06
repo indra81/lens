@@ -118,14 +118,15 @@ def retag() -> None:
     print(f"{queued} of {len(ids)} videos queued for new tags (the workers do them next)")
 
 
-def reprocess(everything: bool) -> None:
-    """Queues videos for the full analysis: those without it yet, or with --all every video."""
+def reprocess(everything: bool, with_music: bool = False) -> None:
+    """Queues videos for the full analysis: those without it yet, with --all every video, with
+    --with-music the analysed videos that have music (to get their song lyrics in the transcript)."""
+    where = "" if everything else " AND analyzed_at IS NULL"
+    if with_music:
+        where = " AND EXISTS (SELECT 1 FROM music_tracks m WHERE m.video_id = videos.id)"
     with engine.begin() as db:
         ids = db.execute(
-            text(
-                "SELECT id FROM videos WHERE removed_at IS NULL AND duplicate_of IS NULL"
-                + ("" if everything else " AND analyzed_at IS NULL")
-            )
+            text("SELECT id FROM videos WHERE removed_at IS NULL AND duplicate_of IS NULL" + where)
         ).scalars().all()
         queued = sum(bool(enqueue(db, i)) for i in ids)
     print(f"{len(ids)} videos to analyse, {queued} newly queued (the rest were already in the queue)")
@@ -201,6 +202,8 @@ def main() -> None:
     dy.add_argument("--apply", action="store_true")
     r = sub.add_parser("reprocess", help="Queue videos for the AI analysis")
     r.add_argument("--all", action="store_true", help="also videos that were analysed already")
+    r.add_argument("--with-music", action="store_true",
+                   help="only videos with music (to get their song lyrics; about $0.09 each)")
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
     args = parser.parse_args()
@@ -212,7 +215,7 @@ def main() -> None:
         status()
         return
     if args.command == "reprocess":
-        reprocess(args.all)
+        reprocess(args.all, args.with_music)
         return
     if args.command == "duplicates":
         if not args.folder_id:

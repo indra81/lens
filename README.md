@@ -319,7 +319,8 @@ switches for the player: black with white text when on, white with black text wh
 - **Text on screen** (with a translation): the translated text on screen, at the top of the
   picture while that text is visible. Translations made before 2026-12-04 don't include the
   text on screen, so the switch doesn't appear for them; an admin's **Translate again** adds it.
-- **Dubbed audio** (with a translation, in 32 languages): the translated lines spoken by a
+- **Dubbed audio** (with a translation, in 32 languages; on by default, so a saved dub plays
+  unless the member switched it off): the translated lines spoken by a
   voice, in step with the video, with the video's own sound turned down, and back up while a
   song plays. When no one has asked for that language yet, switching it on asks the worker to
   make it (it goes before the analysis queue; the progress shows under the buttons) and it plays
@@ -340,7 +341,15 @@ Songs are transcribed too: each sung line is its own transcript line, marked as 
 page and in the subtitles), translated like the rest, and not dubbed. For well-known songs
 Gemini may refuse to repeat the lyrics word for word; the line then gets a short paraphrase of
 what it says, starting with "(paraphrased)". Videos analysed before this change have no lyrics
-in their transcript; reprocess a video (Processing page, as admin) to get them.
+in their transcript; reprocess a video (Processing page, as admin) to get them, or all videos
+with music at once (about $0.09 each; 355 videos ≈ $32):
+
+```bash
+make reprocess ARGS=--with-music   # on the server, in /opt/lens
+```
+
+Reprocessing also picks up text slides the old frame selection missed (white text on black),
+but drops the video's saved translations and dubs; they are made again when someone asks.
 
 ## Email alerts
 
