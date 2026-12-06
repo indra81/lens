@@ -78,3 +78,8 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 
 /* Titles of videos and series are content, often long: no wide heading spacing */
 .content-title { letter-spacing: 0.01em !important; line-height: 1.3; }
+
+/* Translated text on screen (video page): smaller than the subtitles, at the top of the picture. */
+video::cue(.screen) {
+  font-size: 70%;
+}

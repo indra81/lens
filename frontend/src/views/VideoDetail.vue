@@ -159,13 +159,15 @@ async function redoTranslation() {
 // The player's own text tracks, so they also show in full screen. Subtitles: the translated
 // lines when a translation is shown, else the English translation or the words as spoken; on by
 // default only with a translation. Text on screen: its translation, shown at the top of the
-// picture while that text is visible; only with a translation (otherwise it's on screen already).
+// picture while that text is visible; only when the translation has it (otherwise the text is on
+// screen already; translations made before 2026-12-04 don't have it: Translate again).
 const SUBS_KEY = 'lens.subtitles'
 const SCREEN_KEY = 'lens.screenText'
 const subsPref = ref(localStorage.getItem(SUBS_KEY))  // 'on' | 'off' | null (default)
 const subsOn = computed(() => (subsPref.value ? subsPref.value === 'on' : !!shown.value))
 const screenTextOn = ref(localStorage.getItem(SCREEN_KEY) !== 'off')
-const screenTexts = computed(() => video.value?.frames.filter((f) => f.has_text && f.ocr_text) ?? [])
+const screenTexts = computed(() =>
+  video.value?.frames.filter((f) => f.has_text && f.ocr_text && shown.value?.ocr?.[f.id]) ?? [])
 let subsTrack: TextTrack | null = null
 let screenTrack: TextTrack | null = null
 
@@ -177,6 +179,9 @@ function toggleScreenText() {
   screenTextOn.value = !screenTextOn.value
   localStorage.setItem(SCREEN_KEY, screenTextOn.value ? 'on' : 'off')
 }
+
+// Cue text is parsed like HTML (<i>, <c.class>...): escape the words themselves.
+const escapeCue = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 function fillTrack(track: TextTrack, cues: VTTCue[]) {
   while (track.cues?.length) track.removeCue(track.cues[0])
@@ -192,12 +197,13 @@ function updateTracks() {
   screenTrack ??= p.addTextTrack('captions', 'Text on screen')
   fillTrack(subsTrack, v.transcript.map((s, i) => {
     const words = shown.value ? (shown.value.segments[i] ?? s.text) : (s.translation || s.text)
-    return new VTTCue(s.start_s, Math.max(s.end_s, s.start_s + 1), s.sung ? `♪ ${words} ♪` : words)
+    return new VTTCue(s.start_s, Math.max(s.end_s, s.start_s + 1), escapeCue(s.sung ? `♪ ${words} ♪` : words))
   }))
   const frames = screenTexts.value
   fillTrack(screenTrack, frames.map((f, k) => {
     const next = frames[k + 1]?.t_s ?? Infinity
-    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 6, next)), (ocrText(f) ?? '').slice(0, 300))
+    const words = escapeCue((shown.value?.ocr?.[f.id] ?? '').slice(0, 300))
+    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 6, next)), `<c.screen>${words}</c>`)
     cue.line = 0  // top of the picture, clear of the subtitles
     return cue
   }))

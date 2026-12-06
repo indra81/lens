@@ -317,7 +317,8 @@ switches for the player: black with white text when on, white with black text wh
   translation shown they are the translated lines, and on by default; otherwise the English
   translation or the words as spoken. Sung lines show between ♪.
 - **Text on screen** (with a translation): the translated text on screen, at the top of the
-  picture while that text is visible.
+  picture while that text is visible. Translations made before 2026-12-04 don't include the
+  text on screen, so the switch doesn't appear for them; an admin's **Translate again** adds it.
 - **Dubbed audio** (with a translation, in 32 languages): the translated lines spoken by a
   voice, in step with the video, with the video's own sound turned down, and back up while a
   song plays. When no one has asked for that language yet, switching it on asks the worker to
