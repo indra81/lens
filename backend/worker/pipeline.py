@@ -35,7 +35,10 @@ EMPTY_PIECE_BYTES = 6000      # an audio piece with no sound in it is ~4 KB of O
 AUDIO_CHUNK_S = 300          # audio sent to Gemini in 5-minute pieces (keeps timestamps accurate)
 FRAME_MIN_GAP_S = 2          # at most one frame per 2 s, even with fast cuts
 FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
-FRAME_SCENE_CHANGE = 0.25    # how different a keyframe must be to count as a new shot
+# How different a keyframe must be to count as a new shot. Low on purpose: a slide of white text
+# on black scores only ~0.1 against black or another slide (thin text covers few pixels); frames
+# that didn't really change are dropped afterwards by the perceptual hash (FRAME_DUPLICATE_BITS).
+FRAME_SCENE_CHANGE = 0.06
 FRAME_DUPLICATE_BITS = 6     # frames whose perceptual hashes differ by fewer bits are dropped
 MAX_FRAMES = 150             # long videos: spread this many frames evenly
 FRAMES_PER_CALL = 12

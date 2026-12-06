@@ -199,11 +199,12 @@ function updateTracks() {
     const words = shown.value ? (shown.value.segments[i] ?? s.text) : (s.translation || s.text)
     return new VTTCue(s.start_s, Math.max(s.end_s, s.start_s + 1), escapeCue(s.sung ? `♪ ${words} ♪` : words))
   }))
-  const frames = screenTexts.value
-  fillTrack(screenTrack, frames.map((f, k) => {
-    const next = frames[k + 1]?.t_s ?? Infinity
+  // Each text shows until the picture changes (the next analysed frame), at most 30 s.
+  const allTimes = v.frames.map((f) => f.t_s)
+  fillTrack(screenTrack, screenTexts.value.map((f) => {
+    const next = allTimes.find((t) => t > f.t_s) ?? Infinity
     const words = escapeCue((shown.value?.ocr?.[f.id] ?? '').slice(0, 300))
-    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 6, next)), `<c.screen>${words}</c>`)
+    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 30, next)), `<c.screen>${words}</c>`)
     cue.line = 0  // top of the picture, clear of the subtitles
     return cue
   }))
