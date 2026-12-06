@@ -311,7 +311,7 @@ automatically on videos that already have it.
 ## Subtitles and dubbed audio
 
 Under the title, next to **Translate** (a menu: it translates the page's text) are on/off
-switches for the player, black when on (white in dark mode):
+switches for the player: black with white text when on, white with black text when off:
 
 - **Subtitles** (CC icon): the transcript as subtitles in the player (also in full screen). With a
   translation shown they are the translated lines, and on by default; otherwise the English

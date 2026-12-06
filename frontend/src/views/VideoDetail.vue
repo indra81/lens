@@ -536,7 +536,7 @@ onUnmounted(() => {
         <v-btn
           v-if="video.transcript.length"
           :class="['pill-btn', { 'toggle-on': subsOn }]"
-          :variant="subsOn ? 'flat' : 'outlined'"
+          variant="flat"
           rounded="pill"
           :prepend-icon="subsOn ? 'mdi-closed-caption' : 'mdi-closed-caption-outline'"
           :aria-pressed="subsOn"
@@ -548,7 +548,7 @@ onUnmounted(() => {
         <v-btn
           v-if="shown && screenTexts.length"
           :class="['pill-btn', { 'toggle-on': screenTextOn }]"
-          :variant="screenTextOn ? 'flat' : 'outlined'"
+          variant="flat"
           rounded="pill"
           prepend-icon="mdi-text-box-outline"
           :aria-pressed="screenTextOn"
@@ -560,7 +560,7 @@ onUnmounted(() => {
         <v-btn
           v-if="canDub"
           :class="['pill-btn', { 'toggle-on': dubWanted }]"
-          :variant="dubWanted ? 'flat' : 'outlined'"
+          variant="flat"
           rounded="pill"
           :prepend-icon="dubMaking ? 'mdi-progress-clock' : 'mdi-account-voice'"
           :aria-pressed="dubWanted"
@@ -828,10 +828,17 @@ onUnmounted(() => {
 
 <style scoped>
 .translate-btn, .pill-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
-/* A switch that is on: black in the light theme, white in the dark one. */
+/* Player switches, the same in light and dark mode: off white with black text, on black with
+   white text. The thin border keeps a white switch visible on a white page (and a black one on a
+   dark page). */
+.pill-btn {
+  background: #fff !important;
+  color: #000 !important;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.6) !important;
+}
 .pill-btn.toggle-on {
-  background: rgb(var(--v-theme-on-surface)) !important;
-  color: rgb(var(--v-theme-surface)) !important;
+  background: #000 !important;
+  color: #fff !important;
 }
 .sung { font-style: italic; }
 .date-when { width: 130px; flex-shrink: 0; font-weight: 600; font-size: 0.875rem; }
