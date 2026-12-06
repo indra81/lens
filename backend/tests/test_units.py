@@ -309,3 +309,18 @@ def test_frame_limit_grows_with_length():
     from worker.pipeline import MAX_FRAMES, frame_limit
     assert frame_limit(0) == frame_limit(20 * 60) == MAX_FRAMES
     assert frame_limit(76 * 60) == 380
+
+
+def test_dub_shorten_keeps_lines_that_fit_or_get_longer(monkeypatch):
+    from worker import dub
+    asked = []
+    def fake(items, lang_name, usage):
+        asked.append(items)
+        return ["Kort.", "Dit antwoord is langer dan de oorspronkelijke regel was"]
+    monkeypatch.setattr(dub, "_shorten_part", fake)
+    lines = [(0.0, 10.0, "Past wel."), (10.0, 1.0, "Een veel te lange regel voor één seconde"),
+             (11.0, 1.0, "Nog een lange regel hier")]
+    out = dub.shorten(lines, 15.0, "Dutch", None)
+    assert [i["line"] for i in asked[0]] == [lines[1][2], lines[2][2]]  # only the long ones are sent
+    assert asked[0][0]["max_characters"] == dub.budget(1.0, 15.0)
+    assert out == [lines[0], (10.0, 1.0, "Kort."), lines[2]]  # a longer answer is not used

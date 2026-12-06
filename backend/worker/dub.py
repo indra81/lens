@@ -6,11 +6,18 @@ Timing: a line may use the time until the next line starts. A spoken translation
 is said faster (at most a third), and if it still doesn't fit, the next line waits for it; the
 dub catches up at the next pause. Sung lines are skipped: the page lets the original song play.
 
-Speed: most translations run longer than the original, so the speed of each line is guessed
+Fitting: a translation is often longer than the original, and a voice may speak slower than
+the speaker (a Dutch test: 24% more text, and Piper 15 characters a second against the speaker's
+18). Speeding up alone left the dub up to 20 s behind. So, like a dubbing script, lines too long
+for their time are first rewritten shorter by Gemini (text only, a fraction of a cent a video);
+the subtitles keep the full translation.
+
+Speed: the remaining difference is made up by speaking faster; the speed of each line is guessed
 before speaking it, from the voice's seconds per character so far. Speaking every line twice
 (once to measure, once faster) made dubs ~40% slower; now only a badly guessed line is redone.
 """
 
+import json
 import logging
 import os
 import re
@@ -19,9 +26,10 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from app import dubbing
+from app import dubbing, translate
 from app.config import settings
 from app.db import engine
+from worker import gemini
 
 log = logging.getLogger("worker.dub")
 
@@ -30,6 +38,8 @@ MIN_LENGTH_SCALE = 0.75  # speak at most a third faster to fit a line in its tim
 REDO_OVER = 1.15         # a line still this much too long after the guess is said again, faster
 TAIL_S = 1.5             # the last line may run this far past its end
 PROGRESS_EVERY = 20      # lines between progress updates
+FIT_SPEED = 1.1          # lines are shortened to fit when spoken this much faster than normal
+SHORTEN_PART = 80        # lines per Gemini call
 SILENCE_CHUNK = b"\0" * (1 << 20)
 
 
@@ -63,6 +73,52 @@ def pace(chars: int, room: float, seconds_per_char: float | None) -> float:
     if not seconds_per_char or chars * seconds_per_char <= room:
         return 1.0
     return max(MIN_LENGTH_SCALE, room / (chars * seconds_per_char))
+
+
+def budget(room: float, chars_per_s: float) -> int:
+    """At most how many characters fit in `room` seconds, spoken a little faster than normal."""
+    return max(8, int(room * chars_per_s * FIT_SPEED))
+
+
+SHORTEN_SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+                  "required": ["items"]}
+
+
+def shorten_prompt(lang_name: str) -> str:
+    return (
+        f"You adapt a {lang_name} dubbing script. Each input item has a line of the script and the most "
+        "characters it may have to fit the time the speaker took. Rewrite each line in natural spoken "
+        f"{lang_name} within its limit: keep the meaning and the names, drop filler words (um, uh, you know), "
+        "repetitions and false starts, use shorter words and phrasing. Return one line per item, same order."
+    )
+
+
+def _shorten_part(items: list[dict], lang_name: str, usage: gemini.Usage) -> list[str] | None:
+    listing = json.dumps(items, ensure_ascii=False)
+    out = gemini.generate_json([listing], SHORTEN_SCHEMA, usage, "dub-shorten", system=shorten_prompt(lang_name),
+                               max_output_tokens=16384)["items"]
+    return [o.strip() for o in out] if len(out) == len(items) else None
+
+
+def shorten(lines: list[tuple[float, float, str]], chars_per_s: float, lang_name: str,
+            usage: gemini.Usage) -> list[tuple[float, float, str]]:
+    """Lines too long for their time, rewritten shorter (see the module notes). A line Gemini
+    can't shorten (an error, a wrong count, a longer answer) keeps its full translation."""
+    long = [i for i, (_, room, words) in enumerate(lines) if len(words) > budget(room, chars_per_s)]
+    out = list(lines)
+    for b in range(0, len(long), SHORTEN_PART):
+        part = long[b:b + SHORTEN_PART]
+        items = [{"line": lines[i][2], "max_characters": budget(lines[i][1], chars_per_s)} for i in part]
+        try:
+            short = _shorten_part(items, lang_name, usage)
+        except gemini.GeminiError as exc:
+            log.warning("shortening dub lines failed, speaking them in full: %s", exc)
+            short = None
+        for i, words in zip(part, short or []):
+            words = speakable(words)
+            if words and len(words) < len(lines[i][2]):
+                out[i] = (lines[i][0], lines[i][1], words)
+    return out
 
 
 # ---- Queue ---------------------------------------------------------------------
@@ -112,6 +168,12 @@ def _speak(voice, words: str, length_scale: float | None = None) -> bytes:
 
     config = SynthesisConfig(length_scale=length_scale) if length_scale else None
     return b"".join(chunk.audio_int16_bytes for chunk in voice.synthesize(words, config))
+
+
+def voice_speed(voice, lines: list[tuple[float, float, str]]) -> float:
+    """The voice's characters per second at normal speed, measured on the first lines."""
+    sample = " ".join(words for _, _, words in lines[:12])[:600]
+    return len(sample) / max(len(_speak(voice, sample)) / 2 / voice.config.sample_rate, 0.1)
 
 
 def _write_silence(pipe, samples: int) -> None:
@@ -188,6 +250,10 @@ def run(job: dict) -> None:
             raise RuntimeError("Nothing to speak: the video has no spoken lines")
         _update(video_id, lang, parts_total=len(lines), voice=voice_name)
         voice = load_voice(voice_name)
+        if gemini.is_configured():
+            usage = gemini.Usage()
+            lines = shorten(lines, voice_speed(voice, lines), translate.resolve(lang)[1], usage)
+            log.info("dub %s %s: lines shortened, %s", video_id, lang, usage)
         rel = f"{video_id}/{dubbing.file_name(lang)}"
         make_track(voice, lines, Path(settings.media_dir) / rel, duration,
                    progress=lambda done: _update(video_id, lang, parts_done=done))

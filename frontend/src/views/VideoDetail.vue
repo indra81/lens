@@ -199,12 +199,16 @@ function updateTracks() {
     const words = shown.value ? (shown.value.segments[i] ?? s.text) : (s.translation || s.text)
     return new VTTCue(s.start_s, Math.max(s.end_s, s.start_s + 1), escapeCue(s.sung ? `♪ ${words} ♪` : words))
   }))
-  // Each text shows until the picture changes (the next analysed frame), at most 30 s.
-  const allTimes = v.frames.map((f) => f.t_s)
+  // Each text shows until the picture changes (the next analysed frame), at most 30 s. It
+  // appeared somewhere after the previous analysed frame, so it starts halfway back to that
+  // frame (at most 10 s early): long videos have a frame only every ~12 s.
+  const allTimes = v.frames.map((f) => f.t_s).sort((a, b) => a - b)
+  const shownFrom = (t: number) => Math.max(t - 10, ((allTimes.filter((x) => x < t).pop() ?? 0) + t) / 2)
   fillTrack(screenTrack, screenTexts.value.map((f) => {
-    const next = allTimes.find((t) => t > f.t_s) ?? Infinity
+    const next = allTimes.find((t) => t > f.t_s)
+    const end = Math.min(f.t_s + 30, next === undefined ? Infinity : shownFrom(next))
     const words = escapeCue((shown.value?.ocr?.[f.id] ?? '').slice(0, 300))
-    const cue = new VTTCue(f.t_s, Math.max(f.t_s + 2, Math.min(f.t_s + 30, next)), `<c.screen>${words}</c>`)
+    const cue = new VTTCue(shownFrom(f.t_s), Math.max(f.t_s + 2, end), `<c.screen>${words}</c>`)
     cue.line = 0  // top of the picture, clear of the subtitles
     return cue
   }))
