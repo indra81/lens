@@ -182,6 +182,17 @@ async function refreshVideo() {
   }
 }
 
+async function reprocessVideo() {
+  if (!confirm('Reprocess this video from scratch? Its transcript is made again, and its translations, dubs '
+    + 'and corrected lines are deleted. Members can pick a language again afterwards.')) return
+  try {
+    await api.reprocess(props.id)
+    refreshNote.value = 'reprocess queued'
+  } catch (e) {
+    refreshNote.value = String(e)
+  }
+}
+
 async function redoTranslation() {
   if (!tr.value) return
   const lang = tr.value.lang
@@ -683,9 +694,14 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- Admin: run the analysis again, keeping transcript, translations, dubs and corrections -->
-      <div v-if="me.isAdmin && video.status === 'ready'" class="text-caption text-medium-emphasis mb-2">
-        Admin: <a href="#" class="text-primary" title="Analyse again and add only new lines and slides; translations, dubs and corrections stay" @click.prevent="refreshVideo">Refresh analysis</a>
+      <!-- Admin: run the analysis again. Refresh keeps transcript, translations, dubs and
+           corrections; Reprocess starts from scratch (after a confirm) -->
+      <div v-if="me.isAdmin" class="text-caption text-medium-emphasis mb-2">
+        Admin:
+        <template v-if="video.status === 'ready'">
+          <a href="#" class="text-primary" title="Analyse again and add only new lines and slides; translations, dubs and corrections stay" @click.prevent="refreshVideo">Refresh analysis</a> ·
+        </template>
+        <a href="#" class="text-primary" title="Analyse again from scratch; deletes translations, dubs and corrected lines" @click.prevent="reprocessVideo">Reprocess from scratch</a>
         <template v-if="refreshNote"> · {{ refreshNote }}</template>
       </div>
 

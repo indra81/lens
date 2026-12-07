@@ -374,7 +374,7 @@ Admins don't have to wait for a visit:
 - **Processing → Older analyses → Refresh all now** queues every older video at once, in the
   normal queue order (new videos aren't held up). It shows the count, the hours of video and a
   cost estimate first (about $0.20 per hour of video, from the Albino test).
-- **Refresh analysis** (under the topics on a video page) and **Refresh** (in the refused
+- **Refresh analysis** (under the topics on a video page, next to **Reprocess from scratch**) and **Refresh** (in the refused
   passages list) refresh one video now, ahead of the queue, even one on the current version.
   Unlike **Reprocess video**, it keeps the transcript, translations, dubs and corrections.
 
