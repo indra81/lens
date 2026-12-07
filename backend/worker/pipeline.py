@@ -1156,23 +1156,34 @@ def embed(ctx: Context) -> None:
 
 # ---- Refresh: add what a newer analysis finds, keep the rest -------------------
 
-NEW_LINE_MAX_OVERLAP = 0.5  # a new line overlapping old lines for more than half its time isn't new
+GAP_PAD_S = 2.0             # a new line must be at least this far from every old line
+SAME_TEXT_WITHIN_S = 60.0   # ... and its words not said in an old line this close
+BROKEN_TIMES = 3            # this many new lines at one instant: Gemini lost the timing there
 SLIDE_NEAR_S = 3.0          # a slide with text within this of an old one is the same slide
 
 
-def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
-    return max(0.0, min(a1, b1) - max(a0, b0))
+def _words(text_: str) -> str:
+    return " ".join(re.findall(r"\w+", text_.lower()))
 
 
-def new_lines(old: list[tuple[float, float]], rows: list[dict]) -> list[dict]:
-    """The rows of a fresh transcript that fill gaps in the old one (a verse Gemini refused
-    before, say): those not mostly overlapping an old line."""
+def new_lines(old: list[tuple[float, float, str]], rows: list[dict]) -> list[dict]:
+    """The rows of a fresh transcript that fill a gap in the old one (a verse Gemini refused
+    before, say). A second transcription splits and times lines a little differently, so a
+    line only counts as new when it is clear of every old line, its words weren't said nearby,
+    and its timing isn't broken."""
+    at_once: dict[float, int] = {}
+    for r in rows:
+        at_once[round(r["start"], 1)] = at_once.get(round(r["start"], 1), 0) + 1
     out = []
     for r in rows:
-        length = max(r["end"] - r["start"], 0.1)
-        covered = sum(_overlap(r["start"], r["end"], a, b) for a, b in old)
-        if covered <= NEW_LINE_MAX_OVERLAP * length:
-            out.append(r)
+        if at_once[round(r["start"], 1)] >= BROKEN_TIMES and r["end"] - r["start"] < 0.5:
+            continue
+        if any(a < r["end"] + GAP_PAD_S and b > r["start"] - GAP_PAD_S for a, b, _ in old):
+            continue
+        words = _words(r.get("text", ""))
+        if words and any(abs(a - r["start"]) <= SAME_TEXT_WITHIN_S and words in _words(t) for a, _, t in old):
+            continue
+        out.append(r)
     return out
 
 
@@ -1191,11 +1202,11 @@ def merge_new(ctx: Context) -> None:
     transaction, so a viewer never sees a half-updated video or a translation out of step.
     Old lines, slides, translations and corrections are kept as they are."""
     with engine.connect() as db:
-        old = db.execute(text("SELECT id, start_s, end_s FROM transcript_segments WHERE video_id = :id"
+        old = db.execute(text("SELECT id, start_s, end_s, text FROM transcript_segments WHERE video_id = :id"
                               " ORDER BY start_s, id"), {"id": ctx.id}).all()
         old_text_t = db.execute(text("SELECT t_s FROM frames WHERE video_id = :id AND has_text"),
                                 {"id": ctx.id}).scalars().all()
-    spans = [(o.start_s, o.end_s) for o in old]
+    spans = [(o.start_s, o.end_s, o.text or "") for o in old]
     seg_rows = new_lines(spans, ctx.new_segments)
     frame_rows = new_slides(old_text_t, ctx.new_frames)
     # What is still refused, unless the old analysis had it.

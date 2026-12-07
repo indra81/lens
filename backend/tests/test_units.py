@@ -511,10 +511,16 @@ def test_speech_language_codes():
 
 def test_refresh_adds_only_lines_that_fill_gaps():
     from worker.pipeline import new_lines
-    old = [(0.0, 10.0), (10.0, 20.0), (60.0, 70.0)]  # 20-60 s was refused before: a gap
-    rows = [{"start": s, "end": e, "text": f"{s}"} for s, e in
-            [(0.5, 9.0), (18.0, 24.0), (25.0, 40.0), (41.0, 59.0), (58.0, 66.0)]]
-    assert [r["text"] for r in new_lines(old, rows)] == ["18.0", "25.0", "41.0"]
+    old = [(0.0, 10.0, "Hello there."), (10.0, 20.0, "Come mi chiamo?"), (60.0, 70.0, "So he didn't show up in court.")]
+    rows = [{"start": s, "end": e, "text": t} for s, e, t in [
+        (0.5, 9.0, "Hello there."),            # the same line again
+        (21.0, 21.0, "Come mi chiamo?"),       # clear of old lines in time, but said just before
+        (25.0, 40.0, "A verse refused before."),
+        (41.0, 57.0, "And the rest of it."),
+        (58.5, 59.0, "Too close."),            # within 2 s of the old line at 60
+        (45.0, 45.0, "x"), (45.0, 45.0, "y"), (45.0, 45.0, "z"),  # three at one instant: broken timing
+    ]]
+    assert [r["text"] for r in new_lines(old, rows)] == ["A verse refused before.", "And the rest of it."]
 
 
 def test_refresh_adds_only_slides_with_new_text():
@@ -551,3 +557,12 @@ def test_new_lines_skip_a_translation_out_of_step():
             return SimpleNamespace(first=lambda: SimpleNamespace(content={"segments": ["een"]}))
     assert translate.apply_new_lines(FakeDb(), "v", {"nl": {"segments": ["x"], "ocr": [], "refused": []}},
                                      [11, 12], [30], [11, 30, 12], []) == []
+
+
+def test_speech_lines_are_cut_at_sentences_and_timed_by_words():
+    from worker import speech
+    words = [{"startOffset": f"{i}s", "endOffset": f"{i + 0.8}s"} for i in range(8)]
+    out = speech.segments({"results": [{"languageCode": "en", "alternatives": [
+        {"transcript": "And Aaron cast lots. One for the Lord.", "words": words}]}]})
+    assert out == [{"start": 0.0, "end": 3.8, "text": "And Aaron cast lots.", "language": "en"},
+                   {"start": 4.0, "end": 7.8, "text": "One for the Lord.", "language": "en"}]

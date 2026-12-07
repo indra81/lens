@@ -59,21 +59,53 @@ def language(code: str | None) -> str | None:
     return LANGUAGES.get(base, base)[:8]
 
 
+LINE_MAX_S = 10.0  # a long result is cut into lines at sentence ends, or after this long
+
+
+def _lines_from_words(words_text: str, words: list[dict]) -> list[tuple[float, float, str]] | None:
+    """Lines cut at sentence ends (or every LINE_MAX_S), timed by the words. None when the
+    punctuated transcript doesn't line up word for word with the timed words."""
+    tokens = words_text.split()
+    if not words or len(tokens) != len(words):
+        return None
+    out, line, start = [], [], None
+    for tok, w in zip(tokens, words):
+        ws, we = seconds(w.get("startOffset")), seconds(w.get("endOffset"))
+        if ws is None or we is None:
+            return None
+        start = ws if start is None else start
+        line.append(tok)
+        if tok[-1] in ".?!" or we - start >= LINE_MAX_S:
+            out.append((start, we, " ".join(line)))
+            line, start = [], None
+    if line:
+        out.append((start, seconds(words[-1].get("endOffset")), " ".join(line)))
+    return out
+
+
 def segments(response: dict) -> list[dict]:
     """The recognize response as transcript lines: start and end (seconds into the clip), text,
-    language. Each result is a line; it starts at its first word, or where the last one ended."""
+    language. Lines are cut at sentence ends and timed by the words (Chirp 3 gives word times but
+    no result end); without word times a result is one line."""
     out: list[dict] = []
     end_before = 0.0
     for r in response.get("results", []):
         alt = (r.get("alternatives") or [{}])[0]
-        words = (alt.get("transcript") or "").strip()
-        end = seconds(r.get("resultEndOffset"))
-        first = seconds(((alt.get("words") or [{}])[0]).get("startOffset"))
-        start = first if first is not None else end_before
-        end = end if end is not None and end > start else start + 2
-        end_before = end
-        if words:
-            out.append({"start": start, "end": end, "text": words, "language": language(r.get("languageCode"))})
+        words_text = (alt.get("transcript") or "").strip()
+        if not words_text:  # silence: the next line starts after it
+            end_before = seconds(r.get("resultEndOffset")) or end_before
+            continue
+        lang = language(r.get("languageCode"))
+        timed = _lines_from_words(words_text, alt.get("words") or [])
+        if timed is None:
+            words = alt.get("words") or []
+            start = seconds((words[0] if words else {}).get("startOffset"))
+            end = seconds((words[-1] if words else {}).get("endOffset")) or seconds(r.get("resultEndOffset"))
+            start = start if start is not None else end_before
+            timed = [(start, end if end is not None and end > start else start + 2, words_text)]
+        for start, end, line in timed:
+            out.append({"start": start, "end": max(end, start + 0.5), "text": line, "language": lang})
+            end_before = end
     return out
 
 
