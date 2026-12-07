@@ -358,7 +358,14 @@ songs. What the worker does instead, and records in `gemini_refusals` for the ad
   the pencil on the video page (that also takes it off the list).
 - **Summary**: skipped.
 
-Videos analysed before the list existed aren't on it until they're processed again.
+Videos analysed before these fixes are **refreshed in the background the first time someone
+watches them** (`videos.analysis_version` below `ANALYSIS_VERSION` in `backend/app/services.py`;
+job kind `refresh`, ahead of the queue). The page keeps showing what it has; the worker analyses
+the video again and, at the end, adds only what is new in one transaction: transcript lines that
+fill a gap, and slides with text where there was none. Old lines, slides, summary, tags, key
+visuals and translations (with their corrections) stay; the new lines are translated into the
+languages the video already has, and its dubs are made again. One refresh per video (a failed one
+is tried again after a month). Bump `ANALYSIS_VERSION` after a future improvement to do the same.
 
 ### Song lyrics
 

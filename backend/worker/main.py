@@ -19,7 +19,7 @@ from app.db import engine
 from app.sync import sync_drive
 from worker import dub, queue
 from worker.gemini import GeminiOutOfCredits
-from worker.pipeline import process_video, retag_video
+from worker.pipeline import process_video, refresh_video, retag_video
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("worker")
@@ -161,6 +161,8 @@ def main() -> None:
         try:
             if job["kind"] == "retag":
                 retag_video(job["video_id"])
+            elif job["kind"] == "refresh":
+                refresh_video(job["video_id"])
             else:
                 process_video(job["video_id"])
             queue.complete(job["id"])

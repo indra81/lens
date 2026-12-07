@@ -23,3 +23,15 @@ def replace(video_id: str, step: str, items: list[dict], lang: str = "") -> None
                      " VALUES (:id, :step, :lang, :start_s, :end_s, :outcome, :detail)"),
                 [{"id": video_id, "step": step, "lang": lang, **r} for r in items],
             )
+
+
+def add(video_id: str, step: str, items: list[dict], lang: str = "") -> None:
+    """More refusals for the step, keeping the ones already stored."""
+    if not items:
+        return
+    with engine.begin() as db:
+        db.execute(
+            text("INSERT INTO gemini_refusals (video_id, step, lang, start_s, end_s, outcome, detail)"
+                 " VALUES (:id, :step, :lang, :start_s, :end_s, :outcome, :detail)"),
+            [{"id": video_id, "step": step, "lang": lang, **r} for r in items],
+        )

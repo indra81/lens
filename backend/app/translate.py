@@ -199,6 +199,62 @@ def run(video_id: str, lang: str) -> None:
                        {"e": message[:500], "cost": usage.cost_usd, "id": video_id, "lang": lang})
 
 
+def translate_new_lines(video_id: str, seg_rows: list[dict], frame_rows: list[dict],
+                        usage: gemini.Usage) -> dict[str, dict]:
+    """For a refresh (worker merge_new): the new transcript lines and slides translated into every
+    language the video already has, before they are stored. A line already in that language is
+    kept as it is. Per language: {"segments": [...], "ocr": [...], "refused": [refusal...]}."""
+    if not seg_rows and not frame_rows:
+        return {}
+    with engine.connect() as db:
+        langs = db.execute(text("SELECT lang, lang_name FROM video_translations WHERE video_id = :id"
+                                " AND status = 'done'"), {"id": video_id}).all()
+    out: dict[str, dict] = {}
+    for lang, lang_name in langs:
+        todo = [i for i, r in enumerate(seg_rows) if r["text"].strip() and r.get("language") != lang]
+        texts = [seg_rows[i]["text"] for i in todo] + [f["ocr"] for f in frame_rows]
+        done = list(texts)
+        refused: set[str] = set()
+        for part in split_parts(texts):
+            for k, t in zip(part, _translate_part([texts[k] for k in part], lang_name, usage, refused)):
+                done[k] = t
+        segments = [r["text"] for r in seg_rows]
+        for j, i in enumerate(todo):
+            segments[i] = done[j]
+        untranslated = [refusals.refusal(r["start"], r["start"], "original", f"segments: {r['text']}")
+                        for r, t in zip(seg_rows, segments) if r["text"] in refused and t == r["text"]]
+        untranslated += [refusals.refusal(f["t"], f["t"], "original", f"ocr: {f['ocr']}")
+                         for f, t in zip(frame_rows, done[len(todo):]) if f["ocr"] in refused and t == f["ocr"]]
+        out[lang] = {"segments": segments, "ocr": done[len(todo):], "refused": untranslated}
+    return out
+
+
+def apply_new_lines(db, video_id: str, translated: dict[str, dict], old_ids: list[int], new_ids: list[int],
+                    order: list[int], frame_ids: list[int]) -> list[str]:
+    """Puts the translated new lines into each saved translation, in the transcript's new order,
+    keeping every old line (and any correction) as it is. Inside the transaction that stores the
+    new lines. Returns the languages updated."""
+    changed = []
+    for lang, t in translated.items():
+        row = db.execute(text("SELECT content FROM video_translations WHERE video_id = :id AND lang = :lang"
+                              " AND status = 'done' FOR UPDATE"), {"id": video_id, "lang": lang}).first()
+        if not row:
+            continue
+        content = row.content
+        old = content.get("segments", [])
+        if len(old) != len(old_ids):
+            log.warning("translation %s of %s doesn't match the transcript; new lines left out", lang, video_id)
+            continue
+        by_id = dict(zip(old_ids, old)) | dict(zip(new_ids, t["segments"]))
+        content["segments"] = [by_id[i] for i in order]
+        content.setdefault("ocr", {}).update({str(f): o for f, o in zip(frame_ids, t["ocr"])})
+        db.execute(text("UPDATE video_translations SET content = :c, updated_at = now()"
+                        " WHERE video_id = :id AND lang = :lang").bindparams(bindparam("c", type_=JSONB)),
+                   {"c": content, "id": video_id, "lang": lang})
+        changed.append(lang)
+    return changed
+
+
 def _progress(video_id: str, lang: str, done: int, total: int) -> None:
     with engine.begin() as db:
         db.execute(text("UPDATE video_translations SET parts_done = :d, parts_total = :t, updated_at = now()"

@@ -8,6 +8,7 @@ from app.auth import User, require
 from app.config import settings
 from app.db import get_db
 from app.routers.series import episodes
+from app.services import ANALYSIS_VERSION, request_refresh
 from app.signing import sign_path
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
@@ -87,7 +88,7 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
             """
             SELECT id, title, description, duration_s, width, height, posted_at, status,
                    summary, thumbnail_path, telegram_channel, telegram_message_id, drive_file_id,
-                   series_id, episode
+                   series_id, episode, analysis_version
             FROM videos WHERE id = :id AND removed_at IS NULL
             """
         ),
@@ -97,6 +98,9 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
         raise HTTPException(404, "Video not found")
     result = dict(video)
     result["thumbnail_url"] = _media_url(result.pop("thumbnail_path"))
+    # Analysed before an improvement: refreshed in the background, the page keeps what it shows.
+    if result.pop("analysis_version") < ANALYSIS_VERSION and result["status"] == "ready":
+        request_refresh(db, video_id)
 
     # Series: its name and the episode list, for the "Episode 3 of 8" bar and next/previous.
     result["series"] = None

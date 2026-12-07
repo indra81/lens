@@ -27,7 +27,8 @@ from app import drive
 from app import refusals
 from app.config import settings
 from app.db import engine
-from app.services import clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
+from app import translate
+from app.services import ANALYSIS_VERSION, clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
 from worker import gemini
 from worker import speech
 
@@ -83,6 +84,12 @@ class Context:
         self.keyframes: list[Keyframe] = []
         self.music: list[MusicPart] = []
         self.usage = gemini.Usage()
+        # A refresh (see refresh_video) keeps what is stored and only adds what is new, all at the
+        # end in one transaction; until then the new results wait here.
+        self.merge = False
+        self.new_segments: list[dict] = []
+        self.new_frames: list[dict] = []
+        self.refused: dict[str, list[dict]] = {}
 
 
 def _set(video_id: str, **fields) -> None:
@@ -431,15 +438,16 @@ def _speech_to_text(ctx: Context, piece: Path, offset: float, length: float, ref
 
 
 def transcribe(ctx: Context) -> None:
-    with engine.begin() as db:
-        db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
-        # Saved translations and dubs follow the old transcript line by line: they go with it.
-        db.execute(text("DELETE FROM video_translations WHERE video_id = :id"), {"id": ctx.id})
-        db.execute(text("DELETE FROM video_dubs WHERE video_id = :id"), {"id": ctx.id})
-        db.execute(text("DELETE FROM gemini_refusals WHERE video_id = :id AND step IN ('transcript', 'translation')"),
-                   {"id": ctx.id})
-    for f in (Path(settings.media_dir) / ctx.id).glob("dub-*.m4a"):
-        f.unlink(missing_ok=True)
+    if not ctx.merge:
+        with engine.begin() as db:
+            db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
+            # Saved translations and dubs follow the old transcript line by line: they go with it.
+            db.execute(text("DELETE FROM video_translations WHERE video_id = :id"), {"id": ctx.id})
+            db.execute(text("DELETE FROM video_dubs WHERE video_id = :id"), {"id": ctx.id})
+            db.execute(text("DELETE FROM gemini_refusals WHERE video_id = :id AND step IN ('transcript', 'translation')"),
+                       {"id": ctx.id})
+        for f in (Path(settings.media_dir) / ctx.id).glob("dub-*.m4a"):
+            f.unlink(missing_ok=True)
     ctx.music = []
     if not ctx.audio_path.exists():
         return
@@ -455,6 +463,10 @@ def transcribe(ctx: Context) -> None:
         rows += piece_rows
         music += piece_music
         offset += AUDIO_CHUNK_S
+    if ctx.merge:
+        ctx.new_segments, ctx.refused["transcript"] = rows, refused
+        log.info("transcript: %d segments found, merged at the end", len(rows))
+        return
     refusals.replace(ctx.id, "transcript", refused)
 
     if rows:
@@ -615,56 +627,65 @@ def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = ""
 
 def analyze_frames(ctx: Context) -> None:
     shots_dir = ctx.media / "frames"
-    shutil.rmtree(shots_dir, ignore_errors=True)
-    with engine.begin() as db:
-        db.execute(text("DELETE FROM frames WHERE video_id = :id"), {"id": ctx.id})
+    if not ctx.merge:
+        shutil.rmtree(shots_dir, ignore_errors=True)
+        with engine.begin() as db:
+            db.execute(text("DELETE FROM frames WHERE video_id = :id"), {"id": ctx.id})
     refused: list[dict] = []
-    if not ctx.keyframes:
-        refusals.replace(ctx.id, "frames", refused)
-        return
-
     rows: list[dict] = []
     seen_subjects: set[str] = set()
-    key_visuals = 0
     for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
         for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage, refused=refused):
             ocr = (f.get("ocr_text") or "").strip()
             has_text = bool(f.get("has_text")) and bool(ocr)
             subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
-            new_subject = False
-            if subject and subject.lower() not in seen_subjects:
+            new_subject = bool(subject) and subject.lower() not in seen_subjects
+            if new_subject:
                 seen_subjects.add(subject.lower())
-                key_visuals += 1
-                new_subject = True
-            shot = None
-            if has_text or new_subject:
-                shots_dir.mkdir(parents=True, exist_ok=True)
-                name = f"{kf.t_s:08.1f}.jpg"
-                shutil.copyfile(kf.path, shots_dir / name)
-                shot = f"{ctx.id}/frames/{name}"
             rows.append({
                 "id": ctx.id,
                 "t": kf.t_s,
                 "has_text": has_text,
                 "ocr": ocr if has_text else None,
                 "desc": (f.get("description") or "").strip() or None,
-                "shot": shot,
+                "src": kf.path,  # the screenshot is copied only for rows that are stored
                 "subject": subject if new_subject else None,
                 "kind": kind if new_subject else None,
             })
-
-    if rows:
-        with engine.begin() as db:
-            db.execute(
-                text(
-                    "INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path,"
-                    " subject, subject_kind) VALUES (:id, :t, :has_text, :ocr, :desc, :shot, :subject, :kind)"
-                ),
-                rows,
-            )
+    if ctx.merge:
+        ctx.new_frames, ctx.refused["frames"] = rows, refused
+        log.info("frames: %d analysed, merged at the end", len(rows))
+        return
+    save_screenshots(ctx, rows)
+    insert_frames(rows)
     refusals.replace(ctx.id, "frames", refused)
     log.info("frames: %d analysed, %d with text, %d key visuals",
-             len(rows), sum(r["has_text"] for r in rows), key_visuals)
+             len(rows), sum(r["has_text"] for r in rows), sum(bool(r["subject"]) for r in rows))
+
+
+def save_screenshots(ctx: Context, rows: list[dict]) -> None:
+    """Copies the frame of each row with text or a key visual to the media folder."""
+    shots_dir = ctx.media / "frames"
+    for r in rows:
+        r["shot"] = None
+        if r["has_text"] or r["subject"]:
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            name = f"{r['t']:08.1f}.jpg"
+            shutil.copyfile(r["src"], shots_dir / name)
+            r["shot"] = f"{ctx.id}/frames/{name}"
+
+
+def insert_frames(rows: list[dict], db=None) -> list[int]:
+    """Stores the rows (after save_screenshots); returns their ids in order."""
+    if not rows:
+        return []
+    sql = text("INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path,"
+               " subject, subject_kind) VALUES (:id, :t, :has_text, :ocr, :desc, :shot, :subject, :kind)"
+               " RETURNING id")
+    if db is None:
+        with engine.begin() as conn:
+            return [conn.execute(sql, r).scalar_one() for r in rows]
+    return [db.execute(sql, r).scalar_one() for r in rows]
 
 
 def clean_subject(subject, kind) -> tuple[str | None, str | None]:
@@ -1133,8 +1154,82 @@ def embed(ctx: Context) -> None:
     log.info("embeddings: %d chunks", len(chunks))
 
 
+# ---- Refresh: add what a newer analysis finds, keep the rest -------------------
+
+NEW_LINE_MAX_OVERLAP = 0.5  # a new line overlapping old lines for more than half its time isn't new
+SLIDE_NEAR_S = 3.0          # a slide with text within this of an old one is the same slide
+
+
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def new_lines(old: list[tuple[float, float]], rows: list[dict]) -> list[dict]:
+    """The rows of a fresh transcript that fill gaps in the old one (a verse Gemini refused
+    before, say): those not mostly overlapping an old line."""
+    out = []
+    for r in rows:
+        length = max(r["end"] - r["start"], 0.1)
+        covered = sum(_overlap(r["start"], r["end"], a, b) for a, b in old)
+        if covered <= NEW_LINE_MAX_OVERLAP * length:
+            out.append(r)
+    return out
+
+
+def new_slides(old_text_times: list[float], rows: list[dict]) -> list[dict]:
+    """The frames of a fresh analysis with text on screen where the old one had none nearby.
+    Only their text is added (no key visuals: the old ones stay)."""
+    out = []
+    for r in rows:
+        if r["has_text"] and not any(abs(r["t"] - t) <= SLIDE_NEAR_S for t in old_text_times):
+            out.append({**r, "subject": None, "kind": None})
+    return out
+
+
+def merge_new(ctx: Context) -> None:
+    """End of a refresh: adds the new transcript lines and slides, and their translations, in one
+    transaction, so a viewer never sees a half-updated video or a translation out of step.
+    Old lines, slides, translations and corrections are kept as they are."""
+    with engine.connect() as db:
+        old = db.execute(text("SELECT id, start_s, end_s FROM transcript_segments WHERE video_id = :id"
+                              " ORDER BY start_s, id"), {"id": ctx.id}).all()
+        old_text_t = db.execute(text("SELECT t_s FROM frames WHERE video_id = :id AND has_text"),
+                                {"id": ctx.id}).scalars().all()
+    spans = [(o.start_s, o.end_s) for o in old]
+    seg_rows = new_lines(spans, ctx.new_segments)
+    frame_rows = new_slides(old_text_t, ctx.new_frames)
+    # What is still refused, unless the old analysis had it.
+    refused_speech = [r for r in ctx.refused.get("transcript", [])
+                      if new_lines(spans, [{"start": r["start_s"], "end": r["end_s"]}])]
+    refused_slides = [r for r in ctx.refused.get("frames", [])
+                      if not any(abs(r["start_s"] - t) <= SLIDE_NEAR_S for t in old_text_t)]
+
+    translated = translate.translate_new_lines(ctx.id, seg_rows, frame_rows, ctx.usage)  # Gemini, before locking
+    save_screenshots(ctx, frame_rows)
+    with engine.begin() as db:
+        seg_ids = [db.execute(text("INSERT INTO transcript_segments (video_id, start_s, end_s, text, language,"
+                                   " translation, sung) VALUES (:id, :start, :end, :text, :language,"
+                                   " :translation, :sung) RETURNING id"), r).scalar_one() for r in seg_rows]
+        frame_ids = insert_frames(frame_rows, db)
+        order = db.execute(text("SELECT id FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
+                           {"id": ctx.id}).scalars().all()
+        changed = translate.apply_new_lines(db, ctx.id, translated, [o.id for o in old], seg_ids, order, frame_ids)
+        if seg_ids and changed:  # the dubs speak the new lines too: made again (the old one plays meanwhile)
+            db.execute(text("UPDATE video_dubs SET status = 'queued', parts_done = 0, updated_at = now()"
+                            " WHERE video_id = :id AND status = 'done' AND lang = ANY(:langs)"),
+                       {"id": ctx.id, "langs": changed})
+    refusals.replace(ctx.id, "transcript", refused_speech)
+    refusals.replace(ctx.id, "frames", refused_slides)
+    for lang, t in translated.items():
+        refusals.add(ctx.id, "translation", t["refused"], lang)
+    log.info("refresh: %d new lines, %d new slides, translations updated: %s",
+             len(seg_ids), len(frame_ids), ", ".join(changed) or "none")
+
+
 STEPS = [download, probe, thumbnail, extract_audio, extract_keyframes, transcribe,
          analyze_frames, identify_music, summarize_and_tag, embed]
+# A refresh keeps the summary, tags, music and key visuals; it adds new lines and slides.
+REFRESH_STEPS = [download, probe, extract_audio, extract_keyframes, transcribe, analyze_frames, merge_new, embed]
 
 
 def process_video(video_id) -> None:
@@ -1149,10 +1244,31 @@ def process_video(video_id) -> None:
             log.info("video %s: %s", ctx.id, step.__name__)
             step(ctx)
         now = _now()
-        _set(ctx.id, status="ready", processed_at=now, analyzed_at=now)
+        _set(ctx.id, status="ready", processed_at=now, analyzed_at=now, analysis_version=ANALYSIS_VERSION)
         log.info("video %s done: %s", ctx.id, ctx.usage)
     finally:
         shutil.rmtree(ctx.work, ignore_errors=True)  # never keep the full video on disk
+
+
+def refresh_video(video_id) -> None:
+    """Job kind "refresh": a video analysed with an older version, watched again. Analysed anew
+    in the background, but only what is new (lines and slides the old analysis missed) is
+    added; what members see meanwhile stays as it was."""
+    with engine.connect() as db:
+        video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
+    if video["analysis_version"] >= ANALYSIS_VERSION:
+        return
+    ctx = Context(dict(video))
+    ctx.merge = True
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    try:
+        for step in REFRESH_STEPS:
+            log.info("video %s: refresh %s", ctx.id, step.__name__)
+            step(ctx)
+        _set(ctx.id, analyzed_at=_now(), analysis_version=ANALYSIS_VERSION)
+        log.info("video %s refreshed: %s", ctx.id, ctx.usage)
+    finally:
+        shutil.rmtree(ctx.work, ignore_errors=True)
 
 
 def retag_video(video_id) -> None:

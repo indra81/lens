@@ -507,3 +507,47 @@ def test_speech_language_codes():
     from worker.speech import language, seconds
     assert [language(c) for c in ("en-US", "cmn-Hans-CN", "nb-NO", None)] == ["en", "zh", "no", None]
     assert seconds("1.200s") == 1.2 and seconds(None) is None
+
+
+def test_refresh_adds_only_lines_that_fill_gaps():
+    from worker.pipeline import new_lines
+    old = [(0.0, 10.0), (10.0, 20.0), (60.0, 70.0)]  # 20-60 s was refused before: a gap
+    rows = [{"start": s, "end": e, "text": f"{s}"} for s, e in
+            [(0.5, 9.0), (18.0, 24.0), (25.0, 40.0), (41.0, 59.0), (58.0, 66.0)]]
+    assert [r["text"] for r in new_lines(old, rows)] == ["18.0", "25.0", "41.0"]
+
+
+def test_refresh_adds_only_slides_with_new_text():
+    from worker.pipeline import new_slides
+    rows = [{"t": 9.0, "has_text": True, "subject": "Temple", "kind": "landmark"},   # an old slide, moved 1 s
+            {"t": 38.0, "has_text": True, "subject": None, "kind": None},           # the refused verse slide
+            {"t": 50.0, "has_text": False, "subject": "Rome", "kind": "place"}]     # no text: not added
+    assert new_slides([10.0, 120.0], rows) == [{"t": 38.0, "has_text": True, "subject": None, "kind": None}]
+
+
+def test_new_lines_go_into_saved_translations_in_order_keeping_corrections():
+    from types import SimpleNamespace
+    from app import translate
+    stored = {"segments": ["een", "twee (verbeterd)"], "ocr": {"5": "dia"}, "title": "T"}
+    written = {}
+    class FakeDb:
+        def execute(self, stmt, params):
+            if "FOR UPDATE" in str(stmt):
+                return SimpleNamespace(first=lambda: SimpleNamespace(content=stored))
+            written.update(params)
+    translated = {"nl": {"segments": ["vers"], "ocr": ["nieuwe dia"], "refused": []}}
+    # old lines 11 and 12; new line 30 falls between them in time
+    changed = translate.apply_new_lines(FakeDb(), "v", translated, [11, 12], [30], [11, 30, 12], [77])
+    assert changed == ["nl"]
+    assert written["c"]["segments"] == ["een", "vers", "twee (verbeterd)"]
+    assert written["c"]["ocr"] == {"5": "dia", "77": "nieuwe dia"}
+
+
+def test_new_lines_skip_a_translation_out_of_step():
+    from types import SimpleNamespace
+    from app import translate
+    class FakeDb:
+        def execute(self, stmt, params):
+            return SimpleNamespace(first=lambda: SimpleNamespace(content={"segments": ["een"]}))
+    assert translate.apply_new_lines(FakeDb(), "v", {"nl": {"segments": ["x"], "ocr": [], "refused": []}},
+                                     [11, 12], [30], [11, 30, 12], []) == []

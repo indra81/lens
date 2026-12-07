@@ -65,6 +65,33 @@ def get_or_create_series(db: Connection, name: str, drive_folder_id: str | None 
     ).scalar_one()
 
 
+# Bumped when the analysis improves enough that older videos should get the new results. Such a
+# video is refreshed in the background the first time someone watches it (worker refresh_video):
+# only new lines and slides are added. 1: passages Gemini refuses (verses) read another way.
+ANALYSIS_VERSION = 1
+
+
+def request_refresh(db: Connection, video_id) -> bool:
+    """Queues a background refresh of a video analysed with an older version, ahead of the
+    queue. Not again while one is waiting, nor within a month of the last try (so a video that
+    keeps failing isn't paid for on every visit). Returns True if queued."""
+    row = db.execute(
+        text(
+            """
+            INSERT INTO jobs (video_id, kind, run_after)
+            SELECT :id, 'refresh', now() - interval '1 day'
+            WHERE NOT EXISTS (
+                SELECT 1 FROM jobs WHERE video_id = :id AND kind = 'refresh'
+                  AND (status IN ('queued', 'running') OR created_at > now() - interval '30 days'))
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """
+        ),
+        {"id": video_id},
+    ).first()
+    return row is not None
+
+
 def enqueue(db: Connection, video_id, kind: str = "process") -> bool:
     """Queues a job unless one is already queued or running. Returns True if queued."""
     row = db.execute(
