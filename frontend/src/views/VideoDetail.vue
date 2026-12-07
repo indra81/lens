@@ -487,137 +487,141 @@ onUnmounted(() => {
         <audio v-if="dub?.url" ref="dubAudio" :src="dub.url" preload="auto" @error="loadDubs().catch(() => {})" />
       </div>
 
-      <!-- Series: where this video sits, with previous / next -->
-      <v-sheet v-if="seriesNav" border rounded="lg" class="d-flex align-center pa-1 mt-3">
-        <v-btn
-          :to="seriesNav.prev ? `/videos/${seriesNav.prev.id}` : undefined"
-          :disabled="!seriesNav.prev"
-          :title="seriesNav.prev?.title"
-          variant="text"
-          prepend-icon="mdi-skip-previous"
-        >
-          Previous
-        </v-btn>
-        <div class="flex-grow-1 text-center text-truncate px-2">
-          <RouterLink :to="`/series/${seriesNav.id}`" class="text-primary font-weight-medium">
-            <v-icon icon="mdi-folder-play-outline" size="small" class="mr-1" />{{ seriesNav.name }}
-          </RouterLink>
-          <span v-if="seriesNav.position > 0" class="text-medium-emphasis">
-            · {{ seriesNav.position }} of {{ seriesNav.episodes.length }}
-          </span>
+      <!-- One bar under the player: the series (previous / next), then Translate and the player
+           switches, then what is happening with the translation and dub -->
+      <v-sheet v-if="seriesNav || video.status === 'ready' || tr" border rounded="lg" class="mt-3">
+        <div v-if="seriesNav" class="d-flex align-center pa-1">
+          <v-btn
+            :to="seriesNav.prev ? `/videos/${seriesNav.prev.id}` : undefined"
+            :disabled="!seriesNav.prev"
+            :title="seriesNav.prev?.title"
+            variant="text"
+            prepend-icon="mdi-skip-previous"
+          >
+            Previous
+          </v-btn>
+          <div class="flex-grow-1 text-center text-truncate px-2">
+            <RouterLink :to="`/series/${seriesNav.id}`" class="text-primary font-weight-medium">
+              <v-icon icon="mdi-folder-play-outline" size="small" class="mr-1" />{{ seriesNav.name }}
+            </RouterLink>
+            <span v-if="seriesNav.position > 0" class="text-medium-emphasis">
+              · {{ seriesNav.position }} of {{ seriesNav.episodes.length }}
+            </span>
+          </div>
+          <v-btn
+            :to="seriesNav.next ? `/videos/${seriesNav.next.id}` : undefined"
+            :disabled="!seriesNav.next"
+            :title="seriesNav.next?.title"
+            variant="text"
+            append-icon="mdi-skip-next"
+          >
+            Next
+          </v-btn>
         </div>
-        <v-btn
-          :to="seriesNav.next ? `/videos/${seriesNav.next.id}` : undefined"
-          :disabled="!seriesNav.next"
-          :title="seriesNav.next?.title"
-          variant="text"
-          append-icon="mdi-skip-next"
-        >
-          Next
-        </v-btn>
-      </v-sheet>
+        <v-divider v-if="seriesNav && (video.status === 'ready' || tr)" />
 
-      <!-- Translate and the player switches, in a bar like the series one above: pick a language
-           (made once with Gemini, then saved for everyone), then subtitles, text on screen, dub -->
-      <v-sheet v-if="video.status === 'ready'" border rounded="lg" class="d-flex flex-wrap align-center ga-2 pa-2 mt-3">
-        <v-menu v-if="translations" v-model="langMenu" :close-on-content-click="false">
-          <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" color="blue-darken-2" variant="flat" rounded="pill" prepend-icon="mdi-translate" append-icon="mdi-menu-down" class="translate-btn">
-              {{ tr ? langName(tr.lang) : 'Translate' }}
-            </v-btn>
-          </template>
-          <v-list density="compact" max-height="460" min-width="260">
-            <div class="px-3 pt-1 pb-2">
-              <v-text-field
-                v-model="langSearch"
-                placeholder="Find or type a language"
-                prepend-inner-icon="mdi-magnify"
-                density="compact"
-                variant="outlined"
-                hide-details
-                autofocus
-                maxlength="40"
-                @keydown.enter="sortedLanguages.length === 1 ? pickLanguage(sortedLanguages[0].code) : typedLanguage && pickLanguage(typedLanguage)"
+        <!-- Translate and the player switches, in a bar like the series one above: pick a language
+             (made once with Gemini, then saved for everyone), then subtitles, text on screen, dub -->
+        <div v-if="video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 pa-2">
+          <v-menu v-if="translations" v-model="langMenu" :close-on-content-click="false">
+            <template #activator="{ props: menu }">
+              <v-btn v-bind="menu" color="blue-darken-2" variant="flat" rounded="pill" prepend-icon="mdi-translate" append-icon="mdi-menu-down" class="translate-btn">
+                {{ tr ? langName(tr.lang) : 'Translate' }}
+              </v-btn>
+            </template>
+            <v-list density="compact" max-height="460" min-width="260">
+              <div class="px-3 pt-1 pb-2">
+                <v-text-field
+                  v-model="langSearch"
+                  placeholder="Find or type a language"
+                  prepend-inner-icon="mdi-magnify"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  autofocus
+                  maxlength="40"
+                  @keydown.enter="sortedLanguages.length === 1 ? pickLanguage(sortedLanguages[0].code) : typedLanguage && pickLanguage(typedLanguage)"
+                />
+              </div>
+              <v-list-item v-if="tr && !langSearch" prepend-icon="mdi-undo" title="Original" @click="langMenu = false; showTranslation(null)" />
+              <v-divider v-if="tr && !langSearch" />
+              <v-list-item
+                v-if="typedLanguage"
+                prepend-icon="mdi-plus"
+                :title="`Translate into ${typedLanguage}`"
+                subtitle="Not in the list: Gemini will try"
+                @click="pickLanguage(typedLanguage)"
               />
-            </div>
-            <v-list-item v-if="tr && !langSearch" prepend-icon="mdi-undo" title="Original" @click="langMenu = false; showTranslation(null)" />
-            <v-divider v-if="tr && !langSearch" />
-            <v-list-item
-              v-if="typedLanguage"
-              prepend-icon="mdi-plus"
-              :title="`Translate into ${typedLanguage}`"
-              subtitle="Not in the list: Gemini will try"
-              @click="pickLanguage(typedLanguage)"
-            />
-            <v-list-item
-              v-for="l in sortedLanguages"
-              :key="l.code"
-              :title="l.name"
-              :active="tr?.lang === l.code"
-              @click="pickLanguage(l.code)"
-            >
-              <template #append>
-                <span v-if="translations.saved[l.code] === 'done'" class="text-caption text-medium-emphasis ml-4">saved</span>
-              </template>
-            </v-list-item>
-          </v-list>
-        </v-menu>
-        <!-- On/off switches for the player: black (white in dark mode) when on -->
-        <v-btn
-          v-if="video.transcript.length"
-          :class="['pill-btn', { 'toggle-on': subsOn }]"
-          variant="flat"
-          rounded="pill"
-          :prepend-icon="subsOn ? 'mdi-closed-caption' : 'mdi-closed-caption-outline'"
-          :aria-pressed="subsOn"
-          title="Show the transcript as subtitles in the player"
-          @click="toggleSubs"
-        >
-          Subtitles
-        </v-btn>
-        <v-btn
-          v-if="shown && screenTexts.length"
-          :class="['pill-btn', { 'toggle-on': screenTextOn }]"
-          variant="flat"
-          rounded="pill"
-          prepend-icon="mdi-text-box-outline"
-          :aria-pressed="screenTextOn"
-          title="Show the translated text on screen at the top of the picture"
-          @click="toggleScreenText"
-        >
-          Text on screen
-        </v-btn>
-        <v-btn
-          v-if="canDub"
-          :class="['pill-btn', { 'toggle-on': dubWanted }]"
-          variant="flat"
-          rounded="pill"
-          :prepend-icon="dubMaking ? 'mdi-progress-clock' : 'mdi-account-voice'"
-          :aria-pressed="dubWanted"
-          title="Hear the translation spoken, with the original sound turned down"
-          @click="toggleDub"
-        >
-          Dubbed audio
-        </v-btn>
-      </v-sheet>
-      <!-- What is happening: translation and dub progress, notes, admin actions -->
-      <div v-if="tr" class="text-caption text-medium-emphasis mt-1 px-1">
-        <template v-if="tr.status === 'working'">
-          <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
-          Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
-        </template>
-        <template v-else-if="shown">
-          Machine translation.
-          <a href="#" class="text-primary" @click.prevent="showTranslation(null)">Show original</a>
-          <template v-if="me.isAdmin"> · <a href="#" class="text-primary" @click.prevent="redoTranslation">Translate again</a></template>
-          <template v-if="dubMaking">
-            · <v-progress-circular indeterminate size="12" width="2" class="mx-1" />
-            <template v-if="dub?.status === 'queued'">Dubbed audio: waiting for the worker</template>
-            <template v-else>Dubbed audio: line {{ dub?.parts_done }} of {{ dub?.parts_total }}</template>
+              <v-list-item
+                v-for="l in sortedLanguages"
+                :key="l.code"
+                :title="l.name"
+                :active="tr?.lang === l.code"
+                @click="pickLanguage(l.code)"
+              >
+                <template #append>
+                  <span v-if="translations.saved[l.code] === 'done'" class="text-caption text-medium-emphasis ml-4">saved</span>
+                </template>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+          <!-- On/off switches for the player: black (white in dark mode) when on -->
+          <v-btn
+            v-if="video.transcript.length"
+            :class="['pill-btn', { 'toggle-on': subsOn }]"
+            variant="flat"
+            rounded="pill"
+            :prepend-icon="subsOn ? 'mdi-closed-caption' : 'mdi-closed-caption-outline'"
+            :aria-pressed="subsOn"
+            title="Show the transcript as subtitles in the player"
+            @click="toggleSubs"
+          >
+            Subtitles
+          </v-btn>
+          <v-btn
+            v-if="shown && screenTexts.length"
+            :class="['pill-btn', { 'toggle-on': screenTextOn }]"
+            variant="flat"
+            rounded="pill"
+            prepend-icon="mdi-text-box-outline"
+            :aria-pressed="screenTextOn"
+            title="Show the translated text on screen at the top of the picture"
+            @click="toggleScreenText"
+          >
+            Text on screen
+          </v-btn>
+          <v-btn
+            v-if="canDub"
+            :class="['pill-btn', { 'toggle-on': dubWanted }]"
+            variant="flat"
+            rounded="pill"
+            :prepend-icon="dubMaking ? 'mdi-progress-clock' : 'mdi-account-voice'"
+            :aria-pressed="dubWanted"
+            title="Hear the translation spoken, with the original sound turned down"
+            @click="toggleDub"
+          >
+            Dubbed audio
+          </v-btn>
+        </div>
+        <!-- What is happening: translation and dub progress, notes, admin actions -->
+        <div v-if="tr" class="text-caption text-medium-emphasis px-3 pb-2" :class="{ 'pt-2': video.status !== 'ready' }">
+          <template v-if="tr.status === 'working'">
+            <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
+            Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
           </template>
-          <template v-else-if="me.isAdmin && dub?.status === 'done'"> · <a href="#" class="text-primary" @click.prevent="makeDub(true)">Dub again</a></template>
-        </template>
-      </div>
+          <template v-else-if="shown">
+            Machine translation.
+            <a href="#" class="text-primary" @click.prevent="showTranslation(null)">Show original</a>
+            <template v-if="me.isAdmin"> · <a href="#" class="text-primary" @click.prevent="redoTranslation">Translate again</a></template>
+            <template v-if="dubMaking">
+              · <v-progress-circular indeterminate size="12" width="2" class="mx-1" />
+              <template v-if="dub?.status === 'queued'">Dubbed audio: waiting for the worker</template>
+              <template v-else>Dubbed audio: line {{ dub?.parts_done }} of {{ dub?.parts_total }}</template>
+            </template>
+            <template v-else-if="me.isAdmin && dub?.status === 'done'"> · <a href="#" class="text-primary" @click.prevent="makeDub(true)">Dub again</a></template>
+          </template>
+        </div>
+      </v-sheet>
       <h1 class="text-h5 content-title mt-4 mb-1" dir="auto">{{ shown?.title || video.title || 'Untitled' }}</h1>
       <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
         Analysis: {{ video.status }}
