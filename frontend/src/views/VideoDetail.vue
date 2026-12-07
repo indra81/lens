@@ -886,17 +886,19 @@ onUnmounted(() => {
           >
             <span class="seg-time">{{ formatTime(s.start_s) }}</span>
             <v-icon v-if="s.sung" icon="mdi-music-note" size="x-small" class="mr-1" title="Sung" />
-            <span v-if="shown" dir="auto" :class="{ sung: s.sung }">{{ shown.segments[i] ?? s.text }}</span>
-            <v-btn
-              v-if="shown && me.isAdmin"
-              class="edit-line"
-              icon="mdi-pencil-outline"
-              size="x-small"
-              variant="text"
-              density="comfortable"
-              title="Correct this translated line"
-              @click.stop="editLine('segments', String(i), s.text, shown.segments[i] ?? s.text)"
-            />
+            <template v-if="shown">
+              <span dir="auto" :class="{ sung: s.sung }">{{ shown.segments[i] ?? s.text }}</span>
+              <v-btn
+                v-if="me.isAdmin"
+                class="edit-line"
+                icon="mdi-pencil-outline"
+                size="x-small"
+                variant="text"
+                density="comfortable"
+                title="Correct this translated line"
+                @click.stop="editLine('segments', String(i), s.text, shown.segments[i] ?? s.text)"
+              />
+            </template>
             <template v-else>
               <span :class="{ sung: s.sung }">{{ s.text }}</span>
               <em v-if="s.translation" class="translation">{{ s.translation }}</em>
