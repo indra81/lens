@@ -517,12 +517,9 @@ onUnmounted(() => {
         </v-btn>
       </v-sheet>
 
-      <h1 class="text-h5 content-title mt-4 mb-1" dir="auto">{{ shown?.title || video.title || 'Untitled' }}</h1>
-      <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
-        Analysis: {{ video.status }}
-      </v-chip>
-      <!-- Translate: pick a language; made once with Gemini, then saved for everyone -->
-      <div v-if="video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mb-1">
+      <!-- Translate and the player switches, in a bar like the series one above: pick a language
+           (made once with Gemini, then saved for everyone), then subtitles, text on screen, dub -->
+      <v-sheet v-if="video.status === 'ready'" border rounded="lg" class="d-flex flex-wrap align-center ga-2 pa-2 mt-3">
         <v-menu v-if="translations" v-model="langMenu" :close-on-content-click="false">
           <template #activator="{ props: menu }">
             <v-btn v-bind="menu" color="blue-darken-2" variant="flat" rounded="pill" prepend-icon="mdi-translate" append-icon="mdi-menu-down" class="translate-btn">
@@ -602,9 +599,9 @@ onUnmounted(() => {
         >
           Dubbed audio
         </v-btn>
-      </div>
+      </v-sheet>
       <!-- What is happening: translation and dub progress, notes, admin actions -->
-      <div v-if="tr" class="text-caption text-medium-emphasis">
+      <div v-if="tr" class="text-caption text-medium-emphasis mt-1 px-1">
         <template v-if="tr.status === 'working'">
           <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
           Translating into {{ langName(tr.lang) }}<template v-if="tr.parts_total > 1">: part {{ Math.min(tr.parts_done + 1, tr.parts_total) }} of {{ tr.parts_total }}</template>
@@ -621,6 +618,10 @@ onUnmounted(() => {
           <template v-else-if="me.isAdmin && dub?.status === 'done'"> · <a href="#" class="text-primary" @click.prevent="makeDub(true)">Dub again</a></template>
         </template>
       </div>
+      <h1 class="text-h5 content-title mt-4 mb-1" dir="auto">{{ shown?.title || video.title || 'Untitled' }}</h1>
+      <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
+        Analysis: {{ video.status }}
+      </v-chip>
       <v-alert v-if="dub?.status === 'failed' && canDub && dubOn" type="warning" variant="tonal" density="compact" class="mb-2">
         {{ dub.error }}
       </v-alert>
