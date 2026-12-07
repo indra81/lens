@@ -522,7 +522,7 @@ onUnmounted(() => {
         Analysis: {{ video.status }}
       </v-chip>
       <!-- Translate: pick a language; made once with Gemini, then saved for everyone -->
-      <div v-if="video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mb-1">
+      <div v-if="video.status === 'ready'" class="d-flex flex-wrap align-center ga-2 mt-4 mb-1">
         <v-menu v-if="translations" v-model="langMenu" :close-on-content-click="false">
           <template #activator="{ props: menu }">
             <v-btn v-bind="menu" color="blue-darken-2" variant="flat" rounded="pill" prepend-icon="mdi-translate" append-icon="mdi-menu-down" class="translate-btn">
