@@ -696,13 +696,30 @@ onUnmounted(() => {
 
       <!-- Admin: run the analysis again. Refresh keeps transcript, translations, dubs and
            corrections; Reprocess starts from scratch (after a confirm) -->
-      <div v-if="me.isAdmin" class="text-caption text-medium-emphasis mb-2">
-        Admin:
-        <template v-if="video.status === 'ready'">
-          <a href="#" class="text-primary" title="Analyse again and add only new lines and slides; translations, dubs and corrections stay" @click.prevent="refreshVideo">Refresh analysis</a> ·
-        </template>
-        <a href="#" class="text-primary" title="Analyse again from scratch; deletes translations, dubs and corrected lines" @click.prevent="reprocessVideo">Reprocess from scratch</a>
-        <template v-if="refreshNote"> · {{ refreshNote }}</template>
+      <div v-if="me.isAdmin" class="d-flex flex-wrap align-center ga-2 mb-3">
+        <v-btn
+          v-if="video.status === 'ready'"
+          size="small"
+          variant="tonal"
+          prepend-icon="mdi-update"
+          class="admin-btn"
+          title="Analyse again and add only new lines and slides; translations, dubs and corrections stay"
+          @click="refreshVideo"
+        >
+          Refresh analysis
+        </v-btn>
+        <v-btn
+          size="small"
+          variant="tonal"
+          color="warning"
+          prepend-icon="mdi-restart"
+          class="admin-btn"
+          title="Analyse again from scratch; deletes translations, dubs and corrected lines"
+          @click="reprocessVideo"
+        >
+          Reprocess from scratch
+        </v-btn>
+        <span v-if="refreshNote" class="text-caption text-medium-emphasis">{{ refreshNote }}</span>
       </div>
 
       <template v-if="keyVisuals.length">
@@ -948,7 +965,7 @@ onUnmounted(() => {
 .segment .edit-line { opacity: 0; margin-left: 2px; }
 .segment:hover .edit-line, .edit-line:focus-visible { opacity: 0.7; }
 .original-line { white-space: pre-wrap; }
-.translate-btn, .pill-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
+.translate-btn, .pill-btn, .admin-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 /* Player switches, the same in light and dark mode: off white with black text, on black with
    white text. The thin border keeps a white switch visible on a white page (and a black one on a
    dark page). */

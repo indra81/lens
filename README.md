@@ -372,7 +372,7 @@ is tried again after a month). Bump `ANALYSIS_VERSION` after a future improvemen
 Processing → **Older analyses** shows how many videos are still on an older version. Admins don't
 have to wait for a visit to refresh one:
 
-- **Refresh analysis** (under the topics on a video page, next to **Reprocess from scratch**) and **Refresh** (in the refused
+- **Refresh analysis** (admin button under the topics on a video page, next to **Reprocess from scratch**) and **Refresh** (in the refused
   passages list) refresh one video now, ahead of the queue, even one on the current version.
   Unlike **Reprocess video**, it keeps the transcript, translations, dubs and corrections.
 
