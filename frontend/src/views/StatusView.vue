@@ -89,13 +89,8 @@ async function reprocessRefused(id: string) {
 }
 
 // Refresh: the analysis again, keeping transcript, translations, dubs and corrections; only new
-// lines and slides are added. Cost from the Albino test: about $0.25 for 76 minutes of video.
-const COST_PER_HOUR = 0.2
+// lines and slides are added.
 const refreshNote = ref('')
-
-function refreshCost(hours: number) {
-  return Math.max(0.01, hours * COST_PER_HOUR).toFixed(2)
-}
 
 async function refreshOne(id: string) {
   const r = await api.refresh(id)
@@ -103,13 +98,7 @@ async function refreshOne(id: string) {
   await load()
 }
 
-async function refreshAll() {
-  const o = status.value!.outdated
-  if (!confirm(`Refresh ${o.videos} videos (${o.hours} hours of video)? About $${refreshCost(o.hours)} of Gemini credit.`)) return
-  const r = await api.refreshAll()
-  refreshNote.value = `${r.queued} videos queued for a refresh.`
-  await load()
-}
+
 
 const ACTIONS: Record<string, string> = {
   'note.edit': 'Edited a note',
@@ -119,7 +108,6 @@ const ACTIONS: Record<string, string> = {
   'tag.distinct': 'Marked topics as different',
   'video.reprocess': 'Reprocessed a video',
   'video.refresh': 'Refreshed a video',
-  'video.refresh_all': 'Refreshed all older videos',
   'translation.delete': 'Dropped a translation',
   'translation.edit': 'Corrected a translated line',
   'dub.delete': 'Dropped a dub',
@@ -178,25 +166,19 @@ onUnmounted(() => window.clearInterval(timer))
       </v-col>
     </v-row>
 
-    <!-- Videos analysed with an older version: they refresh when watched, or all at once here -->
+    <!-- Videos analysed with an older version: each is refreshed when someone opens it -->
     <v-card v-if="status.outdated.videos || status.outdated.refreshing" variant="flat" border class="mb-4">
       <v-card-title class="text-subtitle-1">Older analyses</v-card-title>
       <v-card-text>
-        <p class="mb-3">
+        <p>
           {{ status.outdated.videos }} videos ({{ status.outdated.hours }} hours) were analysed with an older version.
           Each is refreshed in the background when someone opens it: the analysis runs again and only new lines and
           slides are added; transcript, translations, dubs and corrections stay.
-          <template v-if="status.outdated.refreshing"> {{ status.outdated.refreshing }} refreshes are waiting or running.</template>
+          <template v-if="status.outdated.refreshing">
+            {{ status.outdated.refreshing }} {{ status.outdated.refreshing === 1 ? 'refresh is' : 'refreshes are' }} waiting or running.
+          </template>
         </p>
-        <v-btn
-          v-if="status.outdated.videos > status.outdated.refreshing"
-          variant="tonal"
-          prepend-icon="mdi-update"
-          @click="refreshAll"
-        >
-          Refresh all now · about ${{ refreshCost(status.outdated.hours) }}
-        </v-btn>
-        <span v-if="refreshNote" class="text-body-2 text-medium-emphasis ml-3">{{ refreshNote }}</span>
+        <p v-if="refreshNote" class="text-body-2 text-medium-emphasis">{{ refreshNote }}</p>
       </v-card-text>
     </v-card>
 

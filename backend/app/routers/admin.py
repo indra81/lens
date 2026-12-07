@@ -8,7 +8,7 @@ from app import audit
 from app.auth import User, require
 from app.db import get_db
 from app.schemas import TagMerge, TagPair
-from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, refresh_outdated, request_refresh
+from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, request_refresh
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -76,15 +76,6 @@ def refresh(video_id: UUID, db: Connection = Depends(get_db), user: User = Depen
     if queued:
         audit.record(db, user, "video.refresh", f"\"{video.title}\"", video_id=video_id)
     return {"queued": queued}
-
-
-@router.post("/refresh")
-def refresh_all(db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
-    """Queues a refresh of every video analysed with an older version."""
-    queued, outdated = refresh_outdated(db)
-    if queued:
-        audit.record(db, user, "video.refresh_all", f"{queued} videos")
-    return {"queued": queued, "outdated": outdated}
 
 
 @router.post("/tags/{tag_id}/merge")

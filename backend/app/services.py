@@ -101,14 +101,6 @@ def request_refresh(db: Connection, video_id, admin: bool = False) -> bool:
 OUTDATED = ("status = 'ready' AND analysis_version < :version AND removed_at IS NULL AND duplicate_of IS NULL")
 
 
-def refresh_outdated(db: Connection) -> tuple[int, int]:
-    """Queues a refresh of every watchable video analysed with an older version, in the normal
-    queue order (new videos are not held up). Returns (newly queued, outdated videos)."""
-    ids = db.execute(text(f"SELECT id FROM videos WHERE {OUTDATED} ORDER BY posted_at DESC NULLS LAST"),
-                     {"version": ANALYSIS_VERSION}).scalars().all()
-    return sum(bool(enqueue(db, i, kind="refresh")) for i in ids), len(ids)
-
-
 def enqueue(db: Connection, video_id, kind: str = "process") -> bool:
     """Queues a job unless one is already queued or running. Returns True if queued."""
     row = db.execute(

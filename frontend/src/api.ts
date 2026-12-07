@@ -216,7 +216,7 @@ export interface AuditEntry {
   id: number
   at: string
   actor_name: string
-  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, video.refresh, video.refresh_all, translation.delete, translation.edit, dub.delete
+  action: string   // note.edit, note.delete, tag.remove, tag.merge, tag.distinct, video.reprocess, video.refresh, translation.delete, translation.edit, dub.delete
   target: string | null
   details: Record<string, unknown>
 }
@@ -232,7 +232,6 @@ export const api = {
   audit: () => request<AuditEntry[]>('GET', '/api/admin/audit?limit=100'),
   reprocess: (videoId: string) => request<unknown>('POST', `/api/admin/videos/${videoId}/reprocess`),
   refresh: (videoId: string) => request<{ queued: boolean }>('POST', `/api/admin/videos/${videoId}/refresh`),
-  refreshAll: () => request<{ queued: number; outdated: number }>('POST', '/api/admin/refresh'),
   refusals: () => request<RefusalVideo[]>('GET', '/api/admin/refusals'),
   dismissRefusal: (id: number) => request<void>('DELETE', `/api/admin/refusals/${id}`),
   allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
