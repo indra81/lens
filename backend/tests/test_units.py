@@ -566,3 +566,42 @@ def test_speech_lines_are_cut_at_sentences_and_timed_by_words():
         {"transcript": "And Aaron cast lots. One for the Lord.", "words": words}]}]})
     assert out == [{"start": 0.0, "end": 3.8, "text": "And Aaron cast lots.", "language": "en"},
                    {"start": 4.0, "end": 7.8, "text": "One for the Lord.", "language": "en"}]
+
+
+def test_looks_kept_spots_lines_handed_back():
+    from app.translate import looks_kept
+    assert looks_kept("e ignorava la scrittura con la quale", "e ignorava la escritura con la quale")
+    assert not looks_kept("e ignorava la scrittura", "en negeerde het schrift")
+    assert not looks_kept("Mussolini's evolution begins in 1883", "Mussolini's evolutie begint in 1883")
+
+
+def test_redo_kept_asks_again_then_uses_the_english(monkeypatch):
+    from app import translate
+    calls = []
+    def fake(parts, schema, usage, step, system=None, **kw):
+        items = __import__("json").loads(parts[0])
+        calls.append((system, items))
+        if "quoted in another language" in system:   # the plain second ask: one line still kept
+            return {"items": ["in welke Rome aanstak" if "cui" in i else i for i in items]}
+        return {"items": [f"nl:{i}" for i in items]}   # translating the English version
+    monkeypatch.setattr(translate.gemini, "generate_json", fake)
+    lines = [("Hello there.", "en", None),
+             ("in cui Roma aveva acceso", "it", "in which Rome had lit"),
+             ("aveva acceso il Ciglio", "it", "had lit the Ciglio"),
+             ("Ave Maria gratia plena", "la", None),
+             ("Adolf Hitler.", "de", None)]
+    outs = ["Hallo daar.", "in cui Roma aveva acceso", "aveva acceso il Ciglio.", "Ave Maria gratia plena",
+            "Adolf Hitler."]
+    refused = set()
+    got = translate.redo_kept(lines, outs, "nl", "Dutch", None, refused)
+    assert got == ["Hallo daar.", "in welke Rome aanstak", "nl:had lit the Ciglio", "Ave Maria gratia plena",
+                   "Adolf Hitler."]
+    assert refused == {"Ave Maria gratia plena"}   # no English to fall back on: listed; a bare name is not
+    assert len(calls) == 2
+
+
+def test_redo_kept_leaves_translated_lines_alone(monkeypatch):
+    from app import translate
+    monkeypatch.setattr(translate.gemini, "generate_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+    assert translate.redo_kept([("ciao a tutti voi", "it", "hi all")], ["hallo allemaal"], "nl", "Dutch",
+                               None, set()) == ["hallo allemaal"]

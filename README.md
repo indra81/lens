@@ -355,7 +355,9 @@ songs. What the worker does instead, and records in `gemini_refusals` for the ad
   fraction of a cent per gap. `SPEECH_FALLBACK=off` turns it off (the stretch is then left out).
 - **Text on screen**: a refused slide is read with Tesseract.
 - **Translation**: a line Gemini won't translate keeps its original language; correct it with
-  the pencil on the video page (that also takes it off the list).
+  the pencil on the video page (that also takes it off the list). Gemini also tends to hand back
+  quoted lines in another language (Italian, Spanish) unchanged: those are asked again plainly,
+  then translated from their English version; one still unchanged (3 words or more) is listed.
 - **Summary**: skipped.
 
 Videos analysed before these fixes are **refreshed in the background the first time someone

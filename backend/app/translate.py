@@ -10,6 +10,7 @@ the page polls until it is done. Long transcripts go in parts, so the page can s
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -118,6 +119,63 @@ def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage,
     return items  # one line Gemini won't translate: keep the original
 
 
+def _words(t: str) -> list[str]:
+    return re.findall(r"\w+", t.lower())
+
+
+def looks_kept(source: str, out: str) -> bool:
+    """True when a translated line came back (nearly) as it went in: at least 80% of its words
+    unchanged. (Lower catches real translations that keep names, numbers and loanwords.)"""
+    a, b = _words(source), set(_words(out))
+    return bool(a) and sum(w in b for w in a) / len(a) >= 0.8
+
+
+def _kept_prompt(lang_name: str) -> str:
+    return (
+        f"Each string of the JSON array is a line quoted in another language (for example Italian, Spanish or "
+        f"Latin) in a video. Translate every string into {lang_name}; none may stay in its original language. "
+        "Return exactly one translated string per input string, in the same order. Keep names of people and places."
+    )
+
+
+def redo_kept(lines: list[tuple[str, str | None, str | None]], outs: list[str], lang: str, lang_name: str,
+              usage: gemini.Usage, refused: set[str]) -> list[str]:
+    """Second pass for transcript lines spoken in another language that Gemini handed back
+    untranslated (it tends to keep quotations as they are). lines: (text, language, English
+    translation). Asks again plainly; a line still kept is translated from its English version;
+    one with no way through stays as it was and (3 words or more) is added to refused, so it is
+    listed on the admin page."""
+    outs = list(outs)
+    todo = [i for i, ((src, language, _), out) in enumerate(zip(lines, outs))
+            if language and language != lang and src.strip() and looks_kept(src, out)]
+    if not todo:
+        return outs
+    try:
+        again = gemini.generate_json([json.dumps([lines[i][0] for i in todo], ensure_ascii=False)], SCHEMA, usage,
+                                     "translate", system=_kept_prompt(lang_name), max_output_tokens=8192,
+                                     model=settings.gemini_translate_model)["items"]
+    except gemini.GeminiRefused:
+        again = []
+    if len(again) == len(todo):
+        for i, t in zip(todo, again):
+            if not looks_kept(lines[i][0], t):
+                outs[i] = t.strip()
+    still = [i for i in todo if looks_kept(lines[i][0], outs[i])]
+    via_english = [i for i in still if lines[i][2]]
+    if lang == "en":
+        for i in via_english:
+            outs[i] = lines[i][2]
+    elif via_english:
+        for i, t in zip(via_english, _translate_part([lines[i][2] for i in via_english], lang_name, usage)):
+            outs[i] = t
+    left = [i for i in still if looks_kept(lines[i][0], outs[i])]
+    for i in left:  # keeps the first answer; a line of a few words is mostly names ("Adolf Hitler.")
+        if len(_words(lines[i][0])) >= 3:
+            refused.add(lines[i][0])
+    log.info("%d lines came back untranslated; %d translated on a second try", len(todo), len(todo) - len(left))
+    return outs
+
+
 def _untranslated(entries: list[tuple[str, str, str]], out: list[str], refused: set[str], src: dict) -> list[dict]:
     """The lines Gemini refused to translate (kept in the original), with where they are in the video."""
     when = {("segments", str(k)): s.start_s for k, s in enumerate(src["segments"])}
@@ -128,7 +186,7 @@ def _untranslated(entries: list[tuple[str, str, str]], out: list[str], refused: 
 
 def _source(db, video_id: str) -> dict:
     v = db.execute(text("SELECT title, summary FROM videos WHERE id = :id"), {"id": video_id}).one()
-    segs = db.execute(text("SELECT text, language, start_s FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
+    segs = db.execute(text("SELECT text, language, translation, start_s FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
                       {"id": video_id}).all()
     dates = db.execute(text("SELECT id, event FROM video_dates WHERE video_id = :id ORDER BY id"),
                        {"id": video_id}).all()
@@ -173,6 +231,11 @@ def run(video_id: str, lang: str) -> None:
             for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage, refused)):
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
+        seg_at = [i for i, e in enumerate(entries) if e[0] == "segments"]
+        fixed = redo_kept([(s.text or "", s.language, s.translation) for s in src["segments"]],
+                          [out[i] for i in seg_at], lang, lang_name, usage, refused)
+        for i, t in zip(seg_at, fixed):
+            out[i] = t
         content: dict = {"title": out[0], "summary": out[1], "segments": [],
                          "dates": {}, "visuals": {}, "visual_notes": {}, "ocr": {}, "tags": {}, "labels": {}}
         for (group, key, _), t in zip(entries[2:], out[2:]):
@@ -221,6 +284,8 @@ def translate_new_lines(video_id: str, seg_rows: list[dict], frame_rows: list[di
         segments = [r["text"] for r in seg_rows]
         for j, i in enumerate(todo):
             segments[i] = done[j]
+        segments = redo_kept([(r["text"], r.get("language"), r.get("translation")) for r in seg_rows],
+                             segments, lang, lang_name, usage, refused)
         untranslated = [refusals.refusal(r["start"], r["start"], "original", f"segments: {r['text']}")
                         for r, t in zip(seg_rows, segments) if r["text"] in refused and t == r["text"]]
         untranslated += [refusals.refusal(f["t"], f["t"], "original", f"ocr: {f['ocr']}")
