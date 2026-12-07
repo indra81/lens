@@ -711,7 +711,6 @@ onUnmounted(() => {
         <v-btn
           size="small"
           variant="tonal"
-          color="warning"
           prepend-icon="mdi-restart"
           class="admin-btn"
           title="Analyse again from scratch; deletes translations, dubs and corrected lines"
