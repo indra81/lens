@@ -14,6 +14,7 @@ import base64
 import io
 import logging
 import threading
+import time
 import wave
 
 import httpx
@@ -26,8 +27,11 @@ log = logging.getLogger("worker.voices")
 TTS_API = "https://texttospeech.googleapis.com/v1"
 TTS_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 GOOGLE_RATE = 24000
-GOOGLE_PARALLEL = 6       # lines spoken at once (well within the API's requests per minute)
-MAX_ATTEMPTS = 4
+GOOGLE_PARALLEL = 6       # lines spoken at once
+# Google allows 200 Chirp 3 HD requests a minute per project; six at once would go past that.
+REQUESTS_PER_MINUTE = 180
+MAX_ATTEMPTS = 5
+QUOTA_WAIT_S = 15         # after a 429, wait this times the attempt: 15, 30, 45, 60 s
 
 # The region a language's voice comes from when Google has several.
 REGIONS = {
@@ -72,8 +76,24 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {drive._access_token(TTS_SCOPE)}"}
 
 
+_pace_lock = threading.Lock()
+_next_request = 0.0
+
+
+def _wait_turn() -> None:
+    """Spaces requests out so the project stays under REQUESTS_PER_MINUTE, across threads."""
+    global _next_request
+    with _pace_lock:
+        now = time.monotonic()
+        at = max(now, _next_request)
+        _next_request = at + 60 / REQUESTS_PER_MINUTE
+    if at > now:
+        time.sleep(at - now)
+
+
 def _post_or_get(method: str, url: str, **kw) -> dict:
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        _wait_turn()
         try:
             r = httpx.request(method, url, headers=_headers(), timeout=60, **kw)
         except httpx.TransportError as exc:
@@ -81,7 +101,8 @@ def _post_or_get(method: str, url: str, **kw) -> dict:
                 raise GoogleTTSError(f"Text-to-Speech unreachable: {exc}") from exc
             continue
         if r.status_code in (429, 500, 502, 503, 504) and attempt < MAX_ATTEMPTS:
-            threading.Event().wait(2 ** attempt)
+            # The quota is per minute, so a 429 needs a long wait; other errors a short one.
+            time.sleep(QUOTA_WAIT_S * attempt if r.status_code == 429 else 2 ** attempt)
             continue
         if not r.is_success:
             try:

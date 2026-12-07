@@ -422,3 +422,17 @@ def test_make_track_speaks_in_parallel_and_redoes_bad_guesses(tmp_path, monkeypa
     assert ("a" * 20, 1.0) in fake.calls                 # fits: normal speed
     assert ("b" * 25, 1.25) in fake.calls                # 2.5 s into 2 s: 25% faster
     assert [c for c in fake.calls if c[0] == "slow" * 6] == [("slow" * 6, 1.2), ("slow" * 6, 1.33)]  # said again
+
+
+def test_google_requests_are_spaced_under_the_quota(monkeypatch):
+    from worker import voices
+
+    clock = {"now": 100.0}
+    slept = []
+    monkeypatch.setattr(voices.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(voices.time, "sleep", lambda s: slept.append(round(s, 3)))
+    monkeypatch.setattr(voices, "_next_request", 0.0)
+    for _ in range(3):
+        voices._wait_turn()
+    gap = 60 / voices.REQUESTS_PER_MINUTE
+    assert slept == [round(gap, 3), round(2 * gap, 3)]  # the first goes at once, then one every gap
