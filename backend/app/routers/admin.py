@@ -8,7 +8,7 @@ from app import audit
 from app.auth import User, require
 from app.db import get_db
 from app.schemas import TagMerge, TagPair
-from app.services import enqueue
+from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, refresh_outdated, request_refresh
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -37,7 +37,11 @@ def processing_status(db: Connection = Depends(get_db), _: User = Depends(requir
             """
         )
     ).mappings()
+    outdated = db.execute(text(f"SELECT count(*) AS n, coalesce(sum(duration_s), 0) AS s FROM videos WHERE {OUTDATED}"),
+                          {"version": ANALYSIS_VERSION}).one()
+    refreshing = db.execute(text("SELECT count(*) FROM jobs WHERE kind = 'refresh' AND status IN ('queued', 'running')")).scalar()
     return {
+        "outdated": {"videos": outdated.n, "hours": round(outdated.s / 3600, 1), "refreshing": refreshing},
         "videos": {r["status"]: r["n"] for r in videos},
         "analyzed": analyzed,
         "jobs": {r["status"]: r["n"] for r in jobs},
@@ -57,6 +61,30 @@ def reprocess(video_id: UUID, db: Connection = Depends(get_db), user: User = Dep
         raise HTTPException(404, "Video not found")
     audit.record(db, user, "video.reprocess", f"\"{updated.title}\"", video_id=video_id)
     return {"queued": enqueue(db, video_id)}
+
+
+@router.post("/videos/{video_id}/refresh")
+def refresh(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Runs the analysis again but keeps what the video has (transcript, translations, dubs,
+    corrections): only lines and slides found new are added."""
+    video = db.execute(text("SELECT title, status FROM videos WHERE id = :id"), {"id": video_id}).first()
+    if not video:
+        raise HTTPException(404, "Video not found")
+    if video.status != "ready":
+        raise HTTPException(409, "This video hasn't been analysed yet: use Reprocess")
+    queued = request_refresh(db, video_id, admin=True)
+    if queued:
+        audit.record(db, user, "video.refresh", f"\"{video.title}\"", video_id=video_id)
+    return {"queued": queued}
+
+
+@router.post("/refresh")
+def refresh_all(db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Queues a refresh of every video analysed with an older version."""
+    queued, outdated = refresh_outdated(db)
+    if queued:
+        audit.record(db, user, "video.refresh_all", f"{queued} videos")
+    return {"queued": queued, "outdated": outdated}
 
 
 @router.post("/tags/{tag_id}/merge")

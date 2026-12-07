@@ -171,6 +171,17 @@ async function saveLine() {
   }
 }
 
+// Admin: queue a refresh (worker); the page keeps showing what it has until the next visit.
+const refreshNote = ref('')
+async function refreshVideo() {
+  try {
+    const r = await api.refresh(props.id)
+    refreshNote.value = r.queued ? 'refresh queued; new lines appear when it is done' : 'a refresh is already waiting'
+  } catch (e) {
+    refreshNote.value = String(e)
+  }
+}
+
 async function redoTranslation() {
   if (!tr.value) return
   const lang = tr.value.lang
@@ -670,6 +681,12 @@ onUnmounted(() => {
           :loading="busy"
           @keydown.enter="addTag"
         />
+      </div>
+
+      <!-- Admin: run the analysis again, keeping transcript, translations, dubs and corrections -->
+      <div v-if="me.isAdmin && video.status === 'ready'" class="text-caption text-medium-emphasis mb-2">
+        Admin: <a href="#" class="text-primary" title="Analyse again and add only new lines and slides; translations, dubs and corrections stay" @click.prevent="refreshVideo">Refresh analysis</a>
+        <template v-if="refreshNote"> · {{ refreshNote }}</template>
       </div>
 
       <template v-if="keyVisuals.length">

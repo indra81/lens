@@ -71,25 +71,42 @@ def get_or_create_series(db: Connection, name: str, drive_folder_id: str | None 
 ANALYSIS_VERSION = 1
 
 
-def request_refresh(db: Connection, video_id) -> bool:
+def request_refresh(db: Connection, video_id, admin: bool = False) -> bool:
     """Queues a background refresh of a video analysed with an older version, ahead of the
     queue. Not again while one is waiting, nor within a month of the last try (so a video that
-    keeps failing isn't paid for on every visit). Returns True if queued."""
+    keeps failing isn't paid for on every visit). Returns True if queued.
+
+    admin=True (an admin's Refresh button): no month rule, and the video is refreshed even if it
+    is on the current version (its analysis_version is set back so the worker doesn't skip it)."""
+    recent = "" if admin else " OR created_at > now() - interval '30 days'"
     row = db.execute(
         text(
-            """
+            f"""
             INSERT INTO jobs (video_id, kind, run_after)
             SELECT :id, 'refresh', now() - interval '1 day'
             WHERE NOT EXISTS (
                 SELECT 1 FROM jobs WHERE video_id = :id AND kind = 'refresh'
-                  AND (status IN ('queued', 'running') OR created_at > now() - interval '30 days'))
+                  AND (status IN ('queued', 'running'){recent}))
             ON CONFLICT DO NOTHING
             RETURNING id
             """
         ),
         {"id": video_id},
     ).first()
+    if row and admin:
+        db.execute(text("UPDATE videos SET analysis_version = 0 WHERE id = :id"), {"id": video_id})
     return row is not None
+
+
+OUTDATED = ("status = 'ready' AND analysis_version < :version AND removed_at IS NULL AND duplicate_of IS NULL")
+
+
+def refresh_outdated(db: Connection) -> tuple[int, int]:
+    """Queues a refresh of every watchable video analysed with an older version, in the normal
+    queue order (new videos are not held up). Returns (newly queued, outdated videos)."""
+    ids = db.execute(text(f"SELECT id FROM videos WHERE {OUTDATED} ORDER BY posted_at DESC NULLS LAST"),
+                     {"version": ANALYSIS_VERSION}).scalars().all()
+    return sum(bool(enqueue(db, i, kind="refresh")) for i in ids), len(ids)
 
 
 def enqueue(db: Connection, video_id, kind: str = "process") -> bool:

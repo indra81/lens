@@ -369,6 +369,17 @@ visuals and translations (with their corrections) stay; the new lines are transl
 languages the video already has, and its dubs are made again. One refresh per video (a failed one
 is tried again after a month). Bump `ANALYSIS_VERSION` after a future improvement to do the same.
 
+Admins don't have to wait for a visit:
+
+- **Processing → Older analyses → Refresh all now** queues every older video at once, in the
+  normal queue order (new videos aren't held up). It shows the count, the hours of video and a
+  cost estimate first (about $0.20 per hour of video, from the Albino test).
+- **Refresh analysis** (under the topics on a video page) and **Refresh** (in the refused
+  passages list) refresh one video now, ahead of the queue, even one on the current version.
+  Unlike **Reprocess video**, it keeps the transcript, translations, dubs and corrections.
+
+Both are in the admin log.
+
 ### Song lyrics
 
 Songs are transcribed too: each sung line is its own transcript line, marked as sung (♪ on the
