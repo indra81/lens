@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type AuditEntry, type ProcessingStatus } from '../api'
+import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
 const status = ref<ProcessingStatus | null>(null)
 const audit = ref<AuditEntry[]>([])
 const showAudit = ref(false)
+const refusals = ref<RefusalVideo[]>([])
+const showRefusals = ref(false)
 const error = ref('')
 let timer: number | undefined
 
@@ -31,6 +33,7 @@ async function load() {
   try {
     status.value = await api.status()
     audit.value = await api.audit()
+    refusals.value = await api.refusals()
     error.value = ''
   } catch (e) {
     error.value = String(e)
@@ -38,6 +41,47 @@ async function load() {
 }
 
 async function retry(id: string) {
+  await api.reprocess(id)
+  await load()
+}
+
+// What Gemini refused (its recitation check on quoted scripture or songs), and what became of it.
+const STEP_LABEL: Record<RefusedPassage['step'], string> = {
+  transcript: 'Speech', frames: 'Text on screen', summary: 'Summary', translation: 'Translation',
+}
+const OUTCOME_LABEL: Record<RefusedPassage['outcome'], string> = {
+  paraphrased: 'paraphrased, not word for word',
+  missing: 'left out',
+  tesseract: 'read with Tesseract instead',
+  original: 'left untranslated',
+}
+
+function clock(s: number) {
+  const m = Math.floor(s / 60)
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+}
+
+function passageTitle(p: RefusedPassage) {
+  const lang = p.lang ? ` (${p.lang})` : ''
+  let at = ''
+  if (p.start_s != null) at = p.end_s != null && p.end_s - p.start_s >= 1 ? ` ${clock(p.start_s)}–${clock(p.end_s)}` : ` ${clock(p.start_s)}`
+  return `${STEP_LABEL[p.step]}${lang}${at}: ${OUTCOME_LABEL[p.outcome]}`
+}
+
+function passageLink(videoId: string, p: RefusedPassage) {
+  const q = new URLSearchParams()
+  if (p.start_s != null) q.set('t', String(Math.floor(p.start_s)))
+  if (p.lang) q.set('lang', p.lang)
+  const s = q.toString()
+  return `/videos/${videoId}${s ? '?' + s : ''}`
+}
+
+async function dismiss(p: RefusedPassage) {
+  await api.dismissRefusal(p.id)
+  await load()
+}
+
+async function reprocessRefused(id: string) {
   await api.reprocess(id)
   await load()
 }
@@ -52,6 +96,7 @@ const ACTIONS: Record<string, string> = {
   'translation.delete': 'Dropped a translation',
   'translation.edit': 'Corrected a translated line',
   'dub.delete': 'Dropped a dub',
+  'refusal.dismiss': 'Took a refused passage off the list',
 }
 
 function when(iso: string) {
@@ -127,6 +172,48 @@ onUnmounted(() => window.clearInterval(timer))
       </v-list>
     </v-card>
 
+    <!-- Passages Gemini refused: gaps in the transcript, slides read locally, lines left untranslated -->
+    <v-card variant="flat" border class="mt-4">
+      <v-card-title class="text-subtitle-1 d-flex align-center">
+        Passages Gemini refused
+        <v-spacer />
+        <v-btn v-if="refusals.length > 5" size="small" variant="text" @click="showRefusals = !showRefusals">
+          {{ showRefusals ? 'Show fewer' : `Show all ${refusals.length} videos` }}
+        </v-btn>
+      </v-card-title>
+      <v-card-subtitle class="refusals-help">
+        Gemini won't repeat some quoted texts word for word, often Bible verses or songs. Speech it
+        refuses is paraphrased or left out, slides are read with Tesseract, and lines it won't
+        translate stay in the original language. Correct a line from the video page, or reprocess
+        the video.
+      </v-card-subtitle>
+      <v-expansion-panels v-if="refusals.length" variant="accordion" class="pa-2">
+        <v-expansion-panel v-for="v in showRefusals ? refusals : refusals.slice(0, 5)" :key="v.video_id">
+          <v-expansion-panel-title>
+            <span class="text-truncate">{{ v.title }}</span>
+            <v-chip size="x-small" class="ml-2 flex-shrink-0">{{ v.passages.length }}</v-chip>
+          </v-expansion-panel-title>
+          <v-expansion-panel-text>
+            <v-list density="compact" lines="two">
+              <v-list-item v-for="p in v.passages" :key="p.id" :to="passageLink(v.video_id, p)"
+                           :title="passageTitle(p)" :subtitle="p.detail ?? ''">
+                <template #append>
+                  <v-btn size="small" variant="text" icon="mdi-check" title="Checked: take off the list"
+                         @click.prevent.stop="dismiss(p)" />
+                </template>
+              </v-list-item>
+            </v-list>
+            <v-btn size="small" variant="tonal" prepend-icon="mdi-refresh" class="mt-1" @click="reprocessRefused(v.video_id)">
+              Reprocess video
+            </v-btn>
+          </v-expansion-panel-text>
+        </v-expansion-panel>
+      </v-expansion-panels>
+      <v-card-text v-else class="text-medium-emphasis">
+        None recorded. Videos analysed before this list existed aren't on it until they're processed again.
+      </v-card-text>
+    </v-card>
+
     <!-- Who changed other members' notes and topics, merged topics, reprocessed videos -->
     <v-card variant="flat" border class="mt-4">
       <v-card-title class="text-subtitle-1 d-flex align-center">
@@ -148,3 +235,7 @@ onUnmounted(() => window.clearInterval(timer))
     </v-card>
   </template>
 </template>
+
+<style scoped>
+.refusals-help { white-space: normal; }
+</style>

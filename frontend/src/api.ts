@@ -193,6 +193,23 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 /** One admin action from the audit log. */
+export interface RefusedPassage {
+  id: number
+  step: 'transcript' | 'frames' | 'summary' | 'translation'
+  lang: string
+  start_s: number | null
+  end_s: number | null
+  outcome: 'paraphrased' | 'missing' | 'tesseract' | 'original'
+  detail: string | null
+}
+
+export interface RefusalVideo {
+  video_id: string
+  title: string
+  latest: string
+  passages: RefusedPassage[]
+}
+
 export interface AuditEntry {
   id: number
   at: string
@@ -212,6 +229,8 @@ export const api = {
   status: () => request<ProcessingStatus>('GET', '/api/admin/status'),
   audit: () => request<AuditEntry[]>('GET', '/api/admin/audit?limit=100'),
   reprocess: (videoId: string) => request<unknown>('POST', `/api/admin/videos/${videoId}/reprocess`),
+  refusals: () => request<RefusalVideo[]>('GET', '/api/admin/refusals'),
+  dismissRefusal: (id: number) => request<void>('DELETE', `/api/admin/refusals/${id}`),
   allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
   tagDuplicates: () => request<TagDuplicate[]>('GET', '/api/admin/tags/duplicates'),
   mergeTag: (tagId: number, intoTagId: number) =>

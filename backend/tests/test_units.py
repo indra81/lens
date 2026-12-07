@@ -343,9 +343,11 @@ def test_refused_frame_batches_are_split_then_read_locally(monkeypatch, tmp_path
         return {"frames": [{"frame": i, "has_text": False} for i in range(1, n + 1)]}
     monkeypatch.setattr(pipeline.gemini, "generate_json", fake)
     monkeypatch.setattr(pipeline, "read_text_locally", lambda path: "And Aaron shall cast lots")
-    out = pipeline._describe_frames(frames, None)
+    refused = []
+    out = pipeline._describe_frames(frames, None, refused=refused)
     assert [kf.t_s for kf, _ in out] == [0.0, 1.0, 2.0, 3.0]  # nothing lost
     assert out[2][1] == {"has_text": True, "ocr_text": "And Aaron shall cast lots"}
+    assert refused == [{"start_s": 2.0, "end_s": 2.0, "outcome": "tesseract", "detail": "And Aaron shall cast lots"}]
     assert calls == [(4, False), (2, False), (2, False), (1, False), (1, True), (1, False)]
 
 
@@ -364,7 +366,13 @@ def test_translation_keeps_a_line_gemini_declines(monkeypatch):
             raise gemini.GeminiRefused("Gemini declined (RECITATION)")
         return {"items": [f"nl:{i}" for i in items]}
     monkeypatch.setattr(translate.gemini, "generate_json", fake)
-    assert translate._translate_part(["a", "verse", "b"], "Dutch", None) == ["nl:a", "verse", "nl:b"]
+    refused = set()
+    assert translate._translate_part(["a", "verse", "b"], "Dutch", None, refused) == ["nl:a", "verse", "nl:b"]
+    assert refused == {"verse"}
+    src = {"segments": [__import__("types").SimpleNamespace(start_s=s) for s in (1.0, 5.0, 9.0)], "frames": []}
+    entries = [("segments", "0", "a"), ("segments", "1", "verse"), ("segments", "2", "b")]
+    assert translate._untranslated(entries, ["nl:a", "verse", "nl:b"], refused, src) == [
+        {"start_s": 5.0, "end_s": 5.0, "outcome": "original", "detail": "segments: verse"}]
 
 
 def test_set_line_replaces_one_translated_line():
@@ -436,3 +444,27 @@ def test_google_requests_are_spaced_under_the_quota(monkeypatch):
         voices._wait_turn()
     gap = 60 / voices.REQUESTS_PER_MINUTE
     assert slept == [round(gap, 3), round(2 * gap, 3)]  # the first goes at once, then one every gap
+
+
+def test_refused_speech_is_narrowed_down_to_the_verse(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from worker import gemini, pipeline
+    ctx = SimpleNamespace(id="v", work=tmp_path, audio_path=tmp_path / "audio.ogg", usage=None)
+    spans = []
+    def fake_ffmpeg(*args, capture=False):
+        offset, length = float(args[args.index("-ss") + 1]), float(args[args.index("-t") + 1])
+        spans.append((offset, length))
+        (tmp_path / "piece.ogg").write_bytes(f"{offset}:{length}".encode().ljust(pipeline.EMPTY_PIECE_BYTES))
+    def fake_json(parts, schema, usage, step, **kw):
+        offset, length = map(float, parts[0]["bytes"].rstrip(b" ").decode().split(":"))
+        if offset <= 200 < offset + length:  # a verse is quoted at 3:20
+            raise gemini.GeminiRefused("Gemini declined (RECITATION)")
+        return {"segments": [{"start": "00:00", "end": "00:05", "text": f"at {offset:.1f}"}]}
+    monkeypatch.setattr(pipeline, "_ffmpeg", fake_ffmpeg)
+    monkeypatch.setattr(pipeline.gemini, "inline", lambda data, mime: {"bytes": data})
+    monkeypatch.setattr(pipeline.gemini, "generate_json", fake_json)
+    refused = []
+    rows, _ = pipeline._transcribe_span(ctx, 0.0, 300.0, refused)
+    # 300 s -> halves of 150 -> 75 -> 37.5: only the 37.5 s around the verse is lost, not 5 minutes.
+    assert [r["text"] for r in rows] == ["at 0.0", "at 150.0", "at 225.0"]
+    assert refused == [{"start_s": 187.5, "end_s": 225.0, "outcome": "missing", "detail": None}]

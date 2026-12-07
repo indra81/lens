@@ -158,3 +158,40 @@ def audit_log(
         {"limit": limit},
     ).mappings()
     return [dict(r) for r in rows]
+
+
+@router.get("/refusals")
+def gemini_refusals(db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+    """Videos with passages Gemini refused to transcribe, read or translate (its recitation check
+    on quoted scripture or songs), newest first, with each passage."""
+    rows = db.execute(
+        text(
+            """
+            SELECT r.id, r.video_id, v.title, r.step, r.lang, r.start_s, r.end_s, r.outcome, r.detail, r.created_at
+            FROM gemini_refusals r JOIN videos v ON v.id = r.video_id
+            WHERE v.removed_at IS NULL
+            ORDER BY r.video_id, r.step, r.lang, r.start_s NULLS FIRST, r.id
+            """
+        )
+    ).mappings()
+    videos: dict = {}
+    for r in rows:
+        v = videos.setdefault(r["video_id"], {"video_id": r["video_id"], "title": r["title"],
+                                              "latest": r["created_at"], "passages": []})
+        v["latest"] = max(v["latest"], r["created_at"])
+        v["passages"].append({k: r[k] for k in ("id", "step", "lang", "start_s", "end_s", "outcome", "detail")})
+    return sorted(videos.values(), key=lambda v: v["latest"], reverse=True)
+
+
+@router.delete("/refusals/{refusal_id}", status_code=204)
+def dismiss_refusal(refusal_id: int, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Takes a passage off the list (checked, or fixed by hand)."""
+    gone = db.execute(
+        text("DELETE FROM gemini_refusals r USING videos v WHERE r.id = :id AND v.id = r.video_id"
+             " RETURNING r.video_id, r.step, r.outcome, v.title"),
+        {"id": refusal_id},
+    ).first()
+    if not gone:
+        raise HTTPException(404, "Not on the list")
+    audit.record(db, user, "refusal.dismiss", f"\"{gone.title}\"", video_id=gone.video_id,
+                 step=gone.step, outcome=gone.outcome)

@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from app import embeddings
 from app import drive
+from app import refusals
 from app.config import settings
 from app.db import engine
 from app.services import clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
@@ -33,6 +34,7 @@ log = logging.getLogger("worker.pipeline")
 
 EMPTY_PIECE_BYTES = 6000      # an audio piece with no sound in it is ~4 KB of Ogg header
 AUDIO_CHUNK_S = 300          # audio sent to Gemini in 5-minute pieces (keeps timestamps accurate)
+MIN_REFUSED_SPAN_S = 30      # a refused piece is halved down to about this, to lose only the verse
 FRAME_MIN_GAP_S = 2          # at most one frame per 2 s, even with fast cuts
 FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
 # How different a keyframe must be to count as a new shot. Low on purpose: a slide of white text
@@ -343,12 +345,81 @@ NO_LYRICS = """
   shortened words instead of verbatim, starting the text with "(paraphrased)"."""
 
 
+def _transcribe_span(ctx: Context, offset: float, length: float,
+                     refused: list[dict]) -> tuple[list[dict], list[MusicPart]]:
+    """Transcript rows and music of the audio from offset, length seconds long. A stretch Gemini
+    refuses (its recitation check on a quoted verse or song) is halved and asked again, so the
+    rest keeps its exact words; a short one still refused is asked for a paraphrase, and failing
+    that left out. Both are noted in refused."""
+    piece = ctx.work / "piece.ogg"
+    # Re-encoded, not "-c copy": a copied Ogg cut can start with broken timestamps
+    # ("huge granule pos") that Gemini rejects as malformed. About a second per piece.
+    _ffmpeg("-v", "error", "-ss", f"{offset:.2f}", "-t", f"{length:.2f}",
+            "-i", str(ctx.audio_path), "-c:a", "libopus", "-b:a", "24k", str(piece))
+    if piece.stat().st_size < EMPTY_PIECE_BYTES:  # only the Ogg header: the audio ended early
+        log.warning("transcript %s-%s: no audio left, skipped", mmss(offset), mmss(offset + length))
+        return [], []
+    audio = gemini.inline(piece.read_bytes(), "audio/ogg")
+    try:
+        result = gemini.generate_json([audio, TRANSCRIBE_PROMPT], TRANSCRIBE_SCHEMA, ctx.usage,
+                                      "transcribe", max_output_tokens=16384)
+    except gemini.GeminiRefused as exc:
+        if length >= 2 * MIN_REFUSED_SPAN_S:
+            log.warning("transcript %s-%s: %s; asking again in halves", mmss(offset), mmss(offset + length), exc)
+            half = length / 2
+            first = _transcribe_span(ctx, offset, half, refused)
+            second = _transcribe_span(ctx, offset + half, length - half, refused)
+            return first[0] + second[0], first[1] + second[1]
+        # Usually song lyrics or a quoted passage Gemini won't repeat word for word: ask for it
+        # paraphrased, and as a last resort without lyrics.
+        log.warning("transcript %s-%s: %s; retrying paraphrased", mmss(offset), mmss(offset + length), exc)
+        result = {}
+        for extra in (PARAPHRASE_LYRICS, NO_LYRICS):
+            try:
+                result = gemini.generate_json([audio, TRANSCRIBE_PROMPT + extra], TRANSCRIBE_SCHEMA,
+                                              ctx.usage, "transcribe", max_output_tokens=16384)
+                refused.append(refusals.refusal(offset, offset + length, "paraphrased"))
+                break
+            except gemini.GeminiRefused:
+                log.warning("transcript %s-%s: declined again", mmss(offset), mmss(offset + length))
+        else:
+            log.warning("transcript %s-%s left out (declined three times)", mmss(offset), mmss(offset + length))
+            refused.append(refusals.refusal(offset, offset + length, "missing"))
+            return [], []
+    rows: list[dict] = []
+    music: list[MusicPart] = []
+    for s in result.get("segments", []):
+        start, end, words = parse_ts(s.get("start")), parse_ts(s.get("end")), (s.get("text") or "").strip()
+        if start is None or not words:
+            continue
+        end = end if end is not None and end >= start else start + 2
+        language = (s.get("language") or "").strip().lower()[:8] or None
+        translation = (s.get("translation") or "").strip()
+        rows.append({
+            "id": ctx.id,
+            "start": offset + min(start, length),
+            "end": offset + min(end, length),
+            "text": words,
+            "language": language,
+            "translation": translation if translation and language != "en" and translation != words else None,
+            "sung": bool(s.get("sung")),
+        })
+    for m in result.get("music", []):
+        start, end = parse_ts(m.get("start")), parse_ts(m.get("end"))
+        if start is not None and end is not None and end > start:
+            music.append(MusicPart(offset + start, offset + min(end, length),
+                                   (m.get("title") or "").strip(), (m.get("artist") or "").strip()))
+    return rows, music
+
+
 def transcribe(ctx: Context) -> None:
     with engine.begin() as db:
         db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
         # Saved translations and dubs follow the old transcript line by line: they go with it.
         db.execute(text("DELETE FROM video_translations WHERE video_id = :id"), {"id": ctx.id})
         db.execute(text("DELETE FROM video_dubs WHERE video_id = :id"), {"id": ctx.id})
+        db.execute(text("DELETE FROM gemini_refusals WHERE video_id = :id AND step IN ('transcript', 'translation')"),
+                   {"id": ctx.id})
     for f in (Path(settings.media_dir) / ctx.id).glob("dub-*.m4a"):
         f.unlink(missing_ok=True)
     ctx.music = []
@@ -357,60 +428,16 @@ def transcribe(ctx: Context) -> None:
 
     rows: list[dict] = []
     music: list[MusicPart] = []
+    refused: list[dict] = []
     total = ctx.duration or AUDIO_CHUNK_S
     offset = 0.0
     while total - offset >= 1:
         length = min(AUDIO_CHUNK_S, total - offset)
-        piece = ctx.work / "piece.ogg"
-        # Re-encoded, not "-c copy": a copied Ogg cut can start with broken timestamps
-        # ("huge granule pos") that Gemini rejects as malformed. About a second per piece.
-        _ffmpeg("-v", "error", "-ss", f"{offset:.2f}", "-t", f"{length:.2f}",
-                "-i", str(ctx.audio_path), "-c:a", "libopus", "-b:a", "24k", str(piece))
-        if piece.stat().st_size < EMPTY_PIECE_BYTES:  # only the Ogg header: the audio ended early
-            log.warning("transcript %s-%s: no audio left, skipped", mmss(offset), mmss(offset + length))
-            offset += length
-            continue
-        audio = gemini.inline(piece.read_bytes(), "audio/ogg")
-        try:
-            result = gemini.generate_json([audio, TRANSCRIBE_PROMPT], TRANSCRIBE_SCHEMA, ctx.usage,
-                                          "transcribe", max_output_tokens=16384)
-        except gemini.GeminiRefused as exc:
-            # Usually song lyrics or a broadcast Gemini won't repeat word for word: ask for the
-            # lyrics paraphrased, and as a last resort without them.
-            log.warning("transcript %s-%s: %s; retrying with lyrics paraphrased", mmss(offset),
-                        mmss(offset + length), exc)
-            result = {}
-            for extra in (PARAPHRASE_LYRICS, NO_LYRICS):
-                try:
-                    result = gemini.generate_json([audio, TRANSCRIBE_PROMPT + extra], TRANSCRIBE_SCHEMA,
-                                                  ctx.usage, "transcribe", max_output_tokens=16384)
-                    break
-                except gemini.GeminiRefused:
-                    log.warning("transcript %s-%s: declined again", mmss(offset), mmss(offset + length))
-            else:
-                log.warning("transcript %s-%s skipped (declined three times)", mmss(offset), mmss(offset + length))
-        for s in result.get("segments", []):
-            start, end, words = parse_ts(s.get("start")), parse_ts(s.get("end")), (s.get("text") or "").strip()
-            if start is None or not words:
-                continue
-            end = end if end is not None and end >= start else start + 2
-            language = (s.get("language") or "").strip().lower()[:8] or None
-            translation = (s.get("translation") or "").strip()
-            rows.append({
-                "id": ctx.id,
-                "start": offset + min(start, length),
-                "end": offset + min(end, length),
-                "text": words,
-                "language": language,
-                "translation": translation if translation and language != "en" and translation != words else None,
-                "sung": bool(s.get("sung")),
-            })
-        for m in result.get("music", []):
-            start, end = parse_ts(m.get("start")), parse_ts(m.get("end"))
-            if start is not None and end is not None and end > start:
-                music.append(MusicPart(offset + start, offset + min(end, length),
-                                       (m.get("title") or "").strip(), (m.get("artist") or "").strip()))
+        piece_rows, piece_music = _transcribe_span(ctx, offset, length, refused)
+        rows += piece_rows
+        music += piece_music
         offset += AUDIO_CHUNK_S
+    refusals.replace(ctx.id, "transcript", refused)
 
     if rows:
         with engine.begin() as db:
@@ -531,7 +558,8 @@ def read_text_locally(path: Path) -> str:
     return words if len(words) >= 20 else ""
 
 
-def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = "") -> list[tuple[Keyframe, dict]]:
+def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = "",
+                     refused: list[dict] | None = None) -> list[tuple[Keyframe, dict]]:
     """Gemini's description of each frame of the batch. A refused batch (recitation of a quoted
     passage, say) is split and asked again, so one slide can't drop eleven others; a single
     refused frame is asked again for a paraphrase of its text, then read with Tesseract."""
@@ -544,14 +572,18 @@ def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = ""
     except gemini.GeminiRefused as exc:
         if len(batch) > 1:
             mid = len(batch) // 2
-            return _describe_frames(batch[:mid], usage, extra) + _describe_frames(batch[mid:], usage, extra)
+            return (_describe_frames(batch[:mid], usage, extra, refused)
+                    + _describe_frames(batch[mid:], usage, extra, refused))
         if not extra:
-            return _describe_frames(batch, usage, PARAPHRASE_SCREEN_TEXT)
+            return _describe_frames(batch, usage, PARAPHRASE_SCREEN_TEXT, refused)
         # Still declined (even a summary is: the check blocks the image, not the wording):
         # read the text locally instead.
         words = read_text_locally(batch[0].path)
         log.warning("frame %s: %s; read %d characters with Tesseract",
                     mmss(batch[0].t_s), exc, len(words))
+        if refused is not None:
+            t = batch[0].t_s
+            refused.append(refusals.refusal(t, t, "tesseract", words) if words else refusals.refusal(t, t, "missing"))
         return [(batch[0], {"has_text": bool(words), "ocr_text": words})] if words else []
     out: list[tuple[Keyframe, dict]] = []
     done: set[int] = set()
@@ -568,14 +600,16 @@ def analyze_frames(ctx: Context) -> None:
     shutil.rmtree(shots_dir, ignore_errors=True)
     with engine.begin() as db:
         db.execute(text("DELETE FROM frames WHERE video_id = :id"), {"id": ctx.id})
+    refused: list[dict] = []
     if not ctx.keyframes:
+        refusals.replace(ctx.id, "frames", refused)
         return
 
     rows: list[dict] = []
     seen_subjects: set[str] = set()
     key_visuals = 0
     for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
-        for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage):
+        for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage, refused=refused):
             ocr = (f.get("ocr_text") or "").strip()
             has_text = bool(f.get("has_text")) and bool(ocr)
             subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
@@ -610,6 +644,7 @@ def analyze_frames(ctx: Context) -> None:
                 ),
                 rows,
             )
+    refusals.replace(ctx.id, "frames", refused)
     log.info("frames: %d analysed, %d with text, %d key visuals",
              len(rows), sum(r["has_text"] for r in rows), key_visuals)
 
@@ -984,7 +1019,9 @@ def summarize_and_tag(ctx: Context) -> None:
         result = gemini.generate_json([SUMMARY_PROMPT, material], SUMMARY_SCHEMA, ctx.usage, "summary")
     except gemini.GeminiRefused as exc:
         log.warning("summary skipped: %s", exc)
+        refusals.replace(ctx.id, "summary", [refusals.refusal(None, None, "missing")])
         return
+    refusals.replace(ctx.id, "summary", [])
     summary = (result.get("summary") or "").strip() or None
 
     with engine.begin() as db:

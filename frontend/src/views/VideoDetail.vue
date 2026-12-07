@@ -98,7 +98,9 @@ const kindLabel = (k: string) => label(k, VISUAL_KINDS[k]?.label ?? k)
 
 async function loadTranslations() {
   translations.value = await api.translations(props.id)
-  const preferred = localStorage.getItem(PREFERRED_KEY)
+  // A link can ask for a saved translation (?lang=nl, from the admin list); else the last one picked.
+  const asked = typeof route.query.lang === 'string' ? route.query.lang : ''
+  const preferred = asked && translations.value.saved[asked] === 'done' ? asked : localStorage.getItem(PREFERRED_KEY)
   if (preferred && translations.value.saved[preferred] === 'done') await showTranslation(preferred, false)
 }
 

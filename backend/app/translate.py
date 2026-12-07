@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import bindparam
 
+from app import refusals
 from app.config import settings
 from app.db import engine
 from worker import gemini  # the worker's Gemini client; same image
@@ -95,7 +96,8 @@ def split_parts(items: list[str]) -> list[list[int]]:
     return parts
 
 
-def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> list[str]:
+def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage,
+                    refused: set[str] | None = None) -> list[str]:
     listing = json.dumps(items, ensure_ascii=False)
     for _attempt in range(2):
         try:
@@ -109,17 +111,28 @@ def _translate_part(items: list[str], lang_name: str, usage: gemini.Usage) -> li
         log.warning("translation gave %d items for %d, asking again", len(out), len(items))
     if len(items) > 1:  # still off: halve the part, so one line can't spoil a hundred
         mid = len(items) // 2
-        return _translate_part(items[:mid], lang_name, usage) + _translate_part(items[mid:], lang_name, usage)
+        return (_translate_part(items[:mid], lang_name, usage, refused)
+                + _translate_part(items[mid:], lang_name, usage, refused))
+    if refused is not None and items:
+        refused.add(items[0])
     return items  # one line Gemini won't translate: keep the original
+
+
+def _untranslated(entries: list[tuple[str, str, str]], out: list[str], refused: set[str], src: dict) -> list[dict]:
+    """The lines Gemini refused to translate (kept in the original), with where they are in the video."""
+    when = {("segments", str(k)): s.start_s for k, s in enumerate(src["segments"])}
+    when |= {("ocr", str(f.id)): f.t_s for f in src["frames"]}
+    return [refusals.refusal(when.get((group, key)), when.get((group, key)), "original", f"{group}: {original}")
+            for (group, key, original), t in zip(entries, out) if original in refused and t == original]
 
 
 def _source(db, video_id: str) -> dict:
     v = db.execute(text("SELECT title, summary FROM videos WHERE id = :id"), {"id": video_id}).one()
-    segs = db.execute(text("SELECT text, language FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
+    segs = db.execute(text("SELECT text, language, start_s FROM transcript_segments WHERE video_id = :id ORDER BY start_s, id"),
                       {"id": video_id}).all()
     dates = db.execute(text("SELECT id, event FROM video_dates WHERE video_id = :id ORDER BY id"),
                        {"id": video_id}).all()
-    frames = db.execute(text("SELECT id, subject, description, has_text, ocr_text FROM frames WHERE video_id = :id"
+    frames = db.execute(text("SELECT id, t_s, subject, description, has_text, ocr_text FROM frames WHERE video_id = :id"
                              " AND (subject IS NOT NULL OR (has_text AND ocr_text <> '')) ORDER BY t_s"),
                         {"id": video_id}).all()
     tags = db.execute(text("SELECT t.id, t.name FROM video_tags vt JOIN tags t ON t.id = vt.tag_id"
@@ -154,9 +167,10 @@ def run(video_id: str, lang: str) -> None:
                 if t.strip() and not (group == "segments" and key in spoken_in_target)]
         parts = split_parts([items[i] for i in todo])
         _progress(video_id, lang, 0, len(parts))
+        refused: set[str] = set()
         for n, part in enumerate(parts, 1):
             idx = [todo[k] for k in part]
-            for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage)):
+            for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage, refused)):
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
         content: dict = {"title": out[0], "summary": out[1], "segments": [],
@@ -173,6 +187,7 @@ def run(video_id: str, lang: str) -> None:
                 .bindparams(bindparam("c", type_=JSONB)),
                 {"c": content, "cost": usage.cost_usd, "id": video_id, "lang": lang},
             )
+        refusals.replace(video_id, "translation", _untranslated(entries, out, refused, src), lang)
         log.info("translated %s into %s: %s", video_id, lang, usage)
     except Exception as exc:  # noqa: BLE001
         log.exception("translating %s into %s failed", video_id, lang)

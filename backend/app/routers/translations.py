@@ -198,4 +198,8 @@ def edit_line(video_id: UUID, lang: str, body: LineIn, db: Connection = Depends(
                    {"c": json.dumps(content, ensure_ascii=False), "id": video_id, "lang": lang})
         audit.record(db, user, "translation.edit", f"{row.lang_name} of \"{row.title}\"",
                      video_id=video_id, lang=lang, group=body.group, key=body.key, old=old, new=value)
+        # A line Gemini refused to translate, now translated by hand: off the admin list.
+        db.execute(text("DELETE FROM gemini_refusals WHERE video_id = :id AND step = 'translation'"
+                        " AND lang = :lang AND outcome = 'original' AND detail = :detail"),
+                   {"id": video_id, "lang": lang, "detail": f"{body.group}: {old}"[:2000]})
     return _out(_row(db, video_id, lang))
