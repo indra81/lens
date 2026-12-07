@@ -29,6 +29,7 @@ from app.config import settings
 from app.db import engine
 from app.services import clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
 from worker import gemini
+from worker import speech
 
 log = logging.getLogger("worker.pipeline")
 
@@ -383,9 +384,7 @@ def _transcribe_span(ctx: Context, offset: float, length: float,
             except gemini.GeminiRefused:
                 log.warning("transcript %s-%s: declined again", mmss(offset), mmss(offset + length))
         else:
-            log.warning("transcript %s-%s left out (declined three times)", mmss(offset), mmss(offset + length))
-            refused.append(refusals.refusal(offset, offset + length, "missing"))
-            return [], []
+            return _speech_to_text(ctx, piece, offset, length, refused), []
     rows: list[dict] = []
     music: list[MusicPart] = []
     for s in result.get("segments", []):
@@ -410,6 +409,25 @@ def _transcribe_span(ctx: Context, offset: float, length: float,
             music.append(MusicPart(offset + start, offset + min(end, length),
                                    (m.get("title") or "").strip(), (m.get("artist") or "").strip()))
     return rows, music
+
+
+def _speech_to_text(ctx: Context, piece: Path, offset: float, length: float, refused: list[dict]) -> list[dict]:
+    """Rows for a stretch Gemini refused three times, from Google Speech-to-Text (no recitation
+    check); none when that is off or fails, and the stretch is noted as missing."""
+    lines: list[dict] = []
+    if speech.enabled() and length <= speech.MAX_SECONDS:
+        try:
+            lines = speech.transcribe_clip(piece)
+        except speech.SpeechError as exc:
+            log.warning("transcript %s-%s: Speech-to-Text failed: %s", mmss(offset), mmss(offset + length), exc)
+    if not lines:
+        log.warning("transcript %s-%s left out (declined three times)", mmss(offset), mmss(offset + length))
+        refused.append(refusals.refusal(offset, offset + length, "missing"))
+        return []
+    log.info("transcript %s-%s: %d lines from Speech-to-Text", mmss(offset), mmss(offset + length), len(lines))
+    refused.append(refusals.refusal(offset, offset + length, "speech-to-text", " ".join(l["text"] for l in lines)))
+    return [{"id": ctx.id, "start": offset + min(l["start"], length), "end": offset + min(l["end"], length),
+             "text": l["text"], "language": l["language"], "translation": None, "sung": False} for l in lines]
 
 
 def transcribe(ctx: Context) -> None:

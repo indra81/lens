@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from app.db import engine
 
-OUTCOMES = {"paraphrased", "missing", "tesseract", "original"}
+OUTCOMES = {"paraphrased", "missing", "tesseract", "original", "speech-to-text"}
 
 
 def refusal(start_s: float | None, end_s: float | None, outcome: str, detail: str | None = None) -> dict:

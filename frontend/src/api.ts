@@ -199,7 +199,7 @@ export interface RefusedPassage {
   lang: string
   start_s: number | null
   end_s: number | null
-  outcome: 'paraphrased' | 'missing' | 'tesseract' | 'original'
+  outcome: 'paraphrased' | 'missing' | 'tesseract' | 'original' | 'speech-to-text'
   detail: string | null
 }
 

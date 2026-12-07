@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Dub voices (worker/voices.py): "google" (Chirp 3 HD, falls back to Piper) or "piper".
     dub_engine: str = "google"
     dub_google_voice: str = "Charon"  # the Chirp 3 HD voice to prefer, where a language has it
+    # Speech Gemini refuses to transcribe (worker/speech.py): "google" (Speech-to-Text) or "off".
+    speech_fallback: str = "google"
+    speech_location: str = "us"  # Chirp 3 runs in the us and eu regions
     app_name: str = "Lens"
     # Optional, free at https://acoustid.org/new-application: names the music in videos.
     acoustid_api_key: str = ""

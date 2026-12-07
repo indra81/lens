@@ -245,11 +245,10 @@ watch([video, shown, subsOn, screenTextOn, player], updateTracks)
 // A translated voice track made once per language by the worker (local voices, no Gemini), then
 // saved for everyone. It plays alongside the video, kept in step with it; the video's own sound
 // is turned down meanwhile, and back up while a song plays (sung lines aren't dubbed).
-const DUB_KEY = 'lens.dub'
 const DUCKED = 0.2  // the original sound under the dub
 const dubs = ref<DubList | null>(null)
 const dubAudio = ref<HTMLAudioElement | null>(null)
-const dubOn = ref(localStorage.getItem(DUB_KEY) !== 'off')  // on by default: a saved dub plays
+const dubOn = ref(false)  // off on every video: the member turns it on with "Dubbed audio"
 const dubError = ref('')
 let dubTimer: ReturnType<typeof setTimeout> | undefined
 const dub = computed(() => (tr.value ? dubs.value?.dubs[tr.value.lang] ?? null : null))
@@ -302,7 +301,6 @@ function toggleDub() {
 
 function setDub(on: boolean) {
   dubOn.value = on
-  localStorage.setItem(DUB_KEY, on ? 'on' : 'off')
   syncDub(true)
 }
 

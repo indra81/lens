@@ -319,8 +319,8 @@ switches for the player: black with white text when on, white with black text wh
 - **Text on screen** (with a translation): the translated text on screen, at the top of the
   picture while that text is visible. Translations made before 2026-12-04 don't include the
   text on screen, so the switch doesn't appear for them; an admin's **Translate again** adds it.
-- **Dubbed audio** (with a translation, in 32 languages; on by default, so a saved dub plays
-  unless the member switched it off): the translated lines spoken by a
+- **Dubbed audio** (with a translation, in 32 languages; off when a video opens, the member
+  switches it on per video): the translated lines spoken by a
   voice, in step with the video, with the video's own sound turned down, and back up while a
   song plays. When no one has asked for that language yet, switching it on asks the worker to
   make it (it goes before the analysis queue; the progress shows under the buttons) and it plays
@@ -341,6 +341,24 @@ account) or has no voice for the language. Each Piper voice (~60 MB) is download
 work volume; one voice per language is set in `VOICES` in `backend/app/dubbing.py`. The
 languages offered for dubbing are those with a Piper voice. The dub records which voice made it
 (`video_dubs.voice`, `google:<voice>` for Google).
+
+### Passages Gemini refuses
+
+Gemini's recitation check won't repeat some quoted texts word for word, often Bible verses or
+songs. What the worker does instead, and records in `gemini_refusals` for the admin's
+**Processing** page ("Passages Gemini refused", with links to the moment in the video):
+
+- **Speech**: the refused 5-minute piece is halved again and again (down to about 37 s), so the
+  rest keeps its exact words; the last bit is asked for a paraphrase, and if that is refused too,
+  sent to Google Cloud Speech-to-Text (Chirp 3, no recitation check). Enable the
+  **Cloud Speech-to-Text API** in the service account's project; about $0.016 a minute, so a
+  fraction of a cent per gap. `SPEECH_FALLBACK=off` turns it off (the stretch is then left out).
+- **Text on screen**: a refused slide is read with Tesseract.
+- **Translation**: a line Gemini won't translate keeps its original language; correct it with
+  the pencil on the video page (that also takes it off the list).
+- **Summary**: skipped.
+
+Videos analysed before the list existed aren't on it until they're processed again.
 
 ### Song lyrics
 
@@ -641,7 +659,7 @@ make github-secrets
 | Kind | Names |
 |---|---|
 | Secrets | `POSTGRES_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `LENS_INGEST_CLIENT_SECRET`, `URL_SIGNING_SECRET`, `GEMINI_API_KEY`, `GOOGLE_DRIVE_API_KEY`, `ACOUSTID_API_KEY`, `DRIVE_SERVICE_ACCOUNT_JSON`, `GMAIL_SERVICE_ACCOUNT_JSON` |
-| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL`, `DUB_ENGINE`, `DUB_GOOGLE_VOICE`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
+| Variables | `APP_NAME`, `KEYCLOAK_APP_NAME`, `APP_DOMAIN`, `AUTH_DOMAIN`, `POSTGRES_USER`, `KEYCLOAK_ADMIN_USER`, `GEMINI_MODEL`, `GEMINI_TRANSLATE_MODEL`, `DUB_ENGINE`, `DUB_GOOGLE_VOICE`, `SPEECH_FALLBACK`, `DRIVE_ROOT_FOLDER_ID`, `DRIVE_SYNC_MINUTES`, `BACKUP_S3_BUCKET`, `ALERT_EMAIL_TO`, `GMAIL_SENDER` |
 
 `ALERT_EMAIL_TO`, `GMAIL_SENDER` and `GMAIL_SERVICE_ACCOUNT_JSON` are optional; see
 [Email alerts](#email-alerts). `GEMINI_TRANSLATE_MODEL` (optional, default `gemini-3.5-flash`) is the model for translations: Flash-Lite, the default for

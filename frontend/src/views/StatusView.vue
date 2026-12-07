@@ -54,6 +54,7 @@ const OUTCOME_LABEL: Record<RefusedPassage['outcome'], string> = {
   missing: 'left out',
   tesseract: 'read with Tesseract instead',
   original: 'left untranslated',
+  'speech-to-text': 'filled in by Google Speech-to-Text',
 }
 
 function clock(s: number) {
@@ -183,8 +184,8 @@ onUnmounted(() => window.clearInterval(timer))
       </v-card-title>
       <v-card-subtitle class="refusals-help">
         Gemini won't repeat some quoted texts word for word, often Bible verses or songs. Speech it
-        refuses is paraphrased or left out, slides are read with Tesseract, and lines it won't
-        translate stay in the original language. Correct a line from the video page, or reprocess
+        refuses is paraphrased, or else filled in by Google Speech-to-Text; slides are read with
+        Tesseract, and lines it won't translate stay in the original language. Correct a line from the video page, or reprocess
         the video.
       </v-card-subtitle>
       <v-expansion-panels v-if="refusals.length" variant="accordion" class="pa-2">

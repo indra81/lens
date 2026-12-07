@@ -463,8 +463,47 @@ def test_refused_speech_is_narrowed_down_to_the_verse(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "_ffmpeg", fake_ffmpeg)
     monkeypatch.setattr(pipeline.gemini, "inline", lambda data, mime: {"bytes": data})
     monkeypatch.setattr(pipeline.gemini, "generate_json", fake_json)
+    monkeypatch.setattr(pipeline.speech, "enabled", lambda: False)
     refused = []
     rows, _ = pipeline._transcribe_span(ctx, 0.0, 300.0, refused)
     # 300 s -> halves of 150 -> 75 -> 37.5: only the 37.5 s around the verse is lost, not 5 minutes.
     assert [r["text"] for r in rows] == ["at 0.0", "at 150.0", "at 225.0"]
     assert refused == [{"start_s": 187.5, "end_s": 225.0, "outcome": "missing", "detail": None}]
+
+
+def test_speech_to_text_fills_a_refused_stretch(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from worker import pipeline, speech
+    ctx = SimpleNamespace(id="v")
+    monkeypatch.setattr(speech, "enabled", lambda: True)
+    monkeypatch.setattr(speech, "transcribe_clip", lambda path: speech.segments({"results": [
+        {"alternatives": [{"transcript": "For the life of the flesh is in the blood.",
+                           "words": [{"startOffset": "1.5s"}]}], "resultEndOffset": "4.200s", "languageCode": "en-US"},
+        {"alternatives": [{"transcript": "  "}], "resultEndOffset": "5s"},
+        {"alternatives": [{"transcript": "Leviticus seventeen."}], "resultEndOffset": "7s", "languageCode": "en-us"},
+    ]}))
+    refused = []
+    rows = pipeline._speech_to_text(ctx, tmp_path / "piece.ogg", 187.5, 37.5, refused)
+    assert [(r["start"], r["end"], r["text"], r["language"]) for r in rows] == [
+        (189.0, 191.7, "For the life of the flesh is in the blood.", "en"),
+        (192.5, 194.5, "Leviticus seventeen.", "en"),
+    ]
+    assert refused[0]["outcome"] == "speech-to-text" and refused[0]["detail"].startswith("For the life")
+
+
+def test_speech_to_text_failure_leaves_the_stretch_missing(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from worker import pipeline, speech
+    monkeypatch.setattr(speech, "enabled", lambda: True)
+    def fail(path):
+        raise speech.SpeechError("Speech-to-Text 403: API not enabled")
+    monkeypatch.setattr(speech, "transcribe_clip", fail)
+    refused = []
+    assert pipeline._speech_to_text(SimpleNamespace(id="v"), tmp_path / "p.ogg", 10.0, 30.0, refused) == []
+    assert refused == [{"start_s": 10.0, "end_s": 40.0, "outcome": "missing", "detail": None}]
+
+
+def test_speech_language_codes():
+    from worker.speech import language, seconds
+    assert [language(c) for c in ("en-US", "cmn-Hans-CN", "nb-NO", None)] == ["en", "zh", "no", None]
+    assert seconds("1.200s") == 1.2 and seconds(None) is None
