@@ -390,7 +390,7 @@ most 10 reports per member a day.
 
 ### Corrections by admins
 
-Admins see a pencil when they hover a line (Processing → Admin actions records every change):
+Admins see a small pencil after each line (Processing → Admin actions records every change):
 
 - **Original transcript line** (no translation picked): the words, and the English translation
   of a line not spoken in English. Saved translations into other languages keep their own line.

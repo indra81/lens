@@ -1162,9 +1162,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Admins' pencil on a transcript line, the title or the description: shown when hovered or focused. */
-.segment .edit-line, .editable .edit-line { opacity: 0; margin-left: 2px; }
-.segment:hover .edit-line, .editable:hover .edit-line, .edit-line:focus-visible { opacity: 0.7; }
+/* Admins' pencil on a transcript line, the title or the description: always there (faint), so it
+   is found without hovering (and works on touch screens); stronger on the hovered line. */
+.segment .edit-line, .editable .edit-line { opacity: 0.35; margin-left: 2px; }
+.segment:hover .edit-line, .editable:hover .edit-line, .edit-line:focus-visible { opacity: 0.9; }
 .original-line { white-space: pre-wrap; }
 .translate-btn, .pill-btn, .admin-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 /* Player switches, the same in light and dark mode: off white with black text, on black with
