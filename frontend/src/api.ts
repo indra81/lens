@@ -212,6 +212,18 @@ export interface RefusalVideo {
   passages: RefusedPassage[]
 }
 
+export interface TranslationReport {
+  id: number
+  video_id: string
+  title: string
+  lang: string        // '' = the original with its English lines
+  lang_name: string
+  t_s: number | null
+  note: string
+  reporter_name: string
+  created_at: string
+}
+
 export interface AuditEntry {
   id: number
   at: string
@@ -234,6 +246,10 @@ export const api = {
   refresh: (videoId: string) => request<{ queued: boolean }>('POST', `/api/admin/videos/${videoId}/refresh`),
   refusals: () => request<RefusalVideo[]>('GET', '/api/admin/refusals'),
   dismissRefusal: (id: number) => request<void>('DELETE', `/api/admin/refusals/${id}`),
+  translationReports: () => request<TranslationReport[]>('GET', '/api/admin/translation-reports'),
+  closeTranslationReport: (id: number) => request<void>('DELETE', `/api/admin/translation-reports/${id}`),
+  reportTranslation: (videoId: string, lang: string, t_s: number | null, note: string) =>
+    request<{ ok: boolean }>('POST', `/api/videos/${videoId}/translation-reports`, { lang, t_s, note }),
   allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
   tagDuplicates: () => request<TagDuplicate[]>('GET', '/api/admin/tags/duplicates'),
   mergeTag: (tagId: number, intoTagId: number) =>

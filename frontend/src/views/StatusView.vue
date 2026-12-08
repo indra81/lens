@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage } from '../api'
+import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type TranslationReport } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
@@ -9,6 +9,7 @@ const audit = ref<AuditEntry[]>([])
 const showAudit = ref(false)
 const refusals = ref<RefusalVideo[]>([])
 const showRefusals = ref(false)
+const reports = ref<TranslationReport[]>([])
 const error = ref('')
 let timer: number | undefined
 
@@ -34,6 +35,7 @@ async function load() {
     status.value = await api.status()
     audit.value = await api.audit()
     refusals.value = await api.refusals()
+    reports.value = await api.translationReports()
     error.value = ''
   } catch (e) {
     error.value = String(e)
@@ -82,6 +84,24 @@ async function dismiss(p: RefusedPassage) {
   await load()
 }
 
+function reportLink(r: TranslationReport) {
+  const q = new URLSearchParams()
+  if (r.t_s != null) q.set('t', String(Math.floor(r.t_s)))
+  if (r.lang) q.set('lang', r.lang)
+  const s = q.toString()
+  return `/videos/${r.video_id}${s ? '?' + s : ''}`
+}
+
+function reportTitle(r: TranslationReport) {
+  const at = r.t_s != null ? ` at ${clock(r.t_s)}` : ''
+  return `${r.title} · ${r.lang ? r.lang_name : 'Original (English lines)'}${at}`
+}
+
+async function closeReport(r: TranslationReport) {
+  await api.closeTranslationReport(r.id)
+  await load()
+}
+
 async function reprocessRefused(id: string) {
   if (!confirm("Reprocess from scratch? This deletes the video's translations, dubs and corrected lines.")) return
   await api.reprocess(id)
@@ -112,6 +132,7 @@ const ACTIONS: Record<string, string> = {
   'translation.edit': 'Corrected a translated line',
   'dub.delete': 'Dropped a dub',
   'refusal.dismiss': 'Took a refused passage off the list',
+  'report.done': 'Closed a translation report',
 }
 
 function when(iso: string) {
@@ -198,6 +219,23 @@ onUnmounted(() => window.clearInterval(timer))
         <v-list-item v-for="f in status.recent_failures" :key="f.id" :title="f.title" :subtitle="f.error ?? ''">
           <template #append>
             <v-btn size="small" variant="tonal" prepend-icon="mdi-refresh" @click="retry(f.id)">Retry</v-btn>
+          </template>
+        </v-list-item>
+      </v-list>
+    </v-card>
+
+    <!-- Translations members reported as missing or wrong (each one also sent an email) -->
+    <v-card v-if="reports.length" variant="flat" border class="mt-4">
+      <v-card-title class="text-subtitle-1 d-flex align-center">
+        Reported translations
+        <v-chip size="x-small" class="ml-2">{{ reports.length }}</v-chip>
+      </v-card-title>
+      <v-list density="compact" lines="two">
+        <v-list-item v-for="r in reports" :key="r.id" :to="reportLink(r)" :title="reportTitle(r)"
+                     :subtitle="`${r.reporter_name} · ${when(r.created_at)}${r.note ? ' · “' + r.note + '”' : ''}`">
+          <template #append>
+            <v-btn size="small" variant="text" icon="mdi-check" title="Done: take off the list"
+                   @click.prevent.stop="closeReport(r)" />
           </template>
         </v-list-item>
       </v-list>

@@ -214,3 +214,35 @@ def dismiss_refusal(refusal_id: int, db: Connection = Depends(get_db), user: Use
         raise HTTPException(404, "Not on the list")
     audit.record(db, user, "refusal.dismiss", f"\"{gone.title}\"", video_id=gone.video_id,
                  step=gone.step, outcome=gone.outcome)
+
+
+@router.get("/translation-reports")
+def translation_reports(db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+    """Translations members reported as missing or wrong, newest first."""
+    rows = db.execute(
+        text(
+            """
+            SELECT r.id, r.video_id, v.title, r.lang, COALESCE(t.lang_name, r.lang) AS lang_name,
+                   r.t_s, r.note, r.reporter_name, r.created_at
+            FROM translation_reports r JOIN videos v ON v.id = r.video_id
+            LEFT JOIN video_translations t ON t.video_id = r.video_id AND t.lang = r.lang
+            WHERE v.removed_at IS NULL
+            ORDER BY r.created_at DESC
+            """
+        )
+    ).mappings()
+    return [dict(r) for r in rows]
+
+
+@router.delete("/translation-reports/{report_id}", status_code=204)
+def close_translation_report(report_id: int, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Takes a report off the list (fixed, or nothing to fix)."""
+    gone = db.execute(
+        text("DELETE FROM translation_reports r USING videos v WHERE r.id = :id AND v.id = r.video_id"
+             " RETURNING r.video_id, r.lang, r.reporter_name, v.title"),
+        {"id": report_id},
+    ).first()
+    if not gone:
+        raise HTTPException(404, "Not on the list")
+    audit.record(db, user, "report.done", f"\"{gone.title}\"", video_id=gone.video_id,
+                 lang=gone.lang, reporter=gone.reporter_name)

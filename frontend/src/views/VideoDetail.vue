@@ -171,6 +171,29 @@ async function saveLine() {
   }
 }
 
+// ---- Members: report a missing or wrong translation (the admin gets an email) ------------------
+const report = ref<{ note: string; atTime: boolean; t: number; sent: boolean } | null>(null)
+const reportSending = ref(false)
+const reportError = ref('')
+function openReport() {
+  langMenu.value = false
+  report.value = { note: '', atTime: now.value > 1, t: now.value, sent: false }
+  reportError.value = ''
+}
+async function sendReport() {
+  const r = report.value
+  if (!r) return
+  reportSending.value = true
+  try {
+    await api.reportTranslation(props.id, tr.value?.lang ?? '', r.atTime ? Math.floor(r.t) : null, r.note)
+    r.sent = true
+  } catch (err) {
+    reportError.value = String(err)
+  } finally {
+    reportSending.value = false
+  }
+}
+
 // Admin: queue a refresh (worker); the page keeps showing what it has until the next visit.
 const refreshNote = ref('')
 async function refreshVideo() {
@@ -566,7 +589,14 @@ onUnmounted(() => {
               />
             </div>
             <v-list-item v-if="tr && !langSearch" prepend-icon="mdi-undo" title="Original" @click="langMenu = false; showTranslation(null)" />
-            <v-divider v-if="tr && !langSearch" />
+            <v-list-item
+              v-if="!langSearch"
+              prepend-icon="mdi-flag-outline"
+              title="Translation missing or wrong?"
+              subtitle="Tell the admin"
+              @click="openReport"
+            />
+            <v-divider v-if="!langSearch" />
             <v-list-item
               v-if="typedLanguage"
               prepend-icon="mdi-plus"
@@ -769,6 +799,50 @@ onUnmounted(() => {
             <v-spacer />
             <v-btn variant="text" @click="lineEdit = null">Cancel</v-btn>
             <v-btn color="primary" variant="flat" :loading="lineSaving" :disabled="!lineEdit.text.trim()" @click="saveLine">Save</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog :model-value="!!report" max-width="560" @update:model-value="report = null">
+        <v-card v-if="report">
+          <v-card-title class="text-subtitle-1">Report a missing or wrong translation</v-card-title>
+          <v-card-text v-if="report.sent">
+            Thank you. The admin has been told and will have a look.
+          </v-card-text>
+          <v-card-text v-else>
+            <p class="text-body-2 mb-3">
+              {{ tr ? `Translation: ${langName(tr.lang)}` : 'The original, with its English lines' }}
+            </p>
+            <v-textarea
+              v-model="report.note"
+              label="What is missing or wrong? (optional)"
+              placeholder="For example: the Italian song after the intro isn't translated"
+              auto-grow
+              rows="2"
+              variant="outlined"
+              maxlength="1000"
+              autofocus
+              hide-details="auto"
+              :error-messages="reportError"
+            />
+            <v-checkbox
+              v-if="report.t > 1"
+              v-model="report.atTime"
+              :label="`It's around ${formatTime(report.t)} in the video`"
+              density="compact"
+              hide-details
+              class="mt-2"
+            />
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <template v-if="report.sent">
+              <v-btn color="primary" variant="flat" @click="report = null">Close</v-btn>
+            </template>
+            <template v-else>
+              <v-btn variant="text" @click="report = null">Cancel</v-btn>
+              <v-btn color="primary" variant="flat" :loading="reportSending" @click="sendReport">Send</v-btn>
+            </template>
           </v-card-actions>
         </v-card>
       </v-dialog>

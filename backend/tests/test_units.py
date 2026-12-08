@@ -605,3 +605,16 @@ def test_redo_kept_leaves_translated_lines_alone(monkeypatch):
     monkeypatch.setattr(translate.gemini, "generate_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
     assert translate.redo_kept([("ciao a tutti voi", "it", "hi all")], ["hallo allemaal"], "nl", "Dutch",
                                None, set()) == ["hallo allemaal"]
+
+
+def test_report_email():
+    from app.routers.translations import clock, report_email
+
+    assert clock(None) == "" and clock(65.9) == "1:05" and clock(3725) == "1:02:05"
+    subject, body = report_email("Albino", "Dutch", 754, "The Italian song isn't translated", "Ana",
+                                 "https://example.org/videos/1?lang=nl&t=754")
+    assert subject == "Translation reported: Albino"
+    assert "Ana reports" in body and "Language: Dutch" in body and "At:       12:34" in body
+    assert "The Italian song isn't translated" in body and body.rstrip().splitlines()[-2].endswith("t=754")
+    _, plain = report_email("X", "Original (English lines)", None, "", "Bo", "https://example.org/videos/2")
+    assert "At:" not in plain and "Note:" not in plain

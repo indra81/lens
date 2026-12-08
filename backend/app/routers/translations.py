@@ -1,9 +1,10 @@
-"""Translations of a video's text: list the saved ones, read one, ask for a new one, and
-(admins) correct a single line."""
+"""Translations of a video's text: list the saved ones, read one, ask for a new one,
+(admins) correct a single line, and (members) report one that is missing or wrong."""
 
 import json
 import re
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from app import audit, translate
+from app import audit, mailer, translate
 from app.routers import dubs
 from app.auth import User, require
 from app.config import settings
@@ -203,3 +204,77 @@ def edit_line(video_id: UUID, lang: str, body: LineIn, db: Connection = Depends(
                         " AND lang = :lang AND outcome = 'original' AND detail = :detail"),
                    {"id": video_id, "lang": lang, "detail": f"{body.group}: {old}"[:2000]})
     return _out(_row(db, video_id, lang))
+
+
+class ReportIn(BaseModel):
+    """A member's report: the translation shown is missing lines or wrong ('' = the original
+    with its English lines)."""
+    lang: str = Field(default="", max_length=64)
+    t_s: float | None = Field(default=None, ge=0)
+    note: str = Field(default="", max_length=1000)
+
+
+REPORTS_PER_MEMBER_PER_DAY = 10
+
+
+def clock(s: float | None) -> str:
+    if s is None:
+        return ""
+    s = int(s)
+    h, m = divmod(s // 60, 60)
+    return f"{h}:{m:02d}:{s % 60:02d}" if h else f"{m}:{s % 60:02d}"
+
+
+def report_email(title: str, lang_name: str, t_s: float | None, note: str, by: str, link: str) -> tuple[str, str]:
+    """Subject and body of the email to the admin about a reported translation."""
+    subject = f"Translation reported: {title}"[:150]
+    lines = [f"{by} reports a missing or wrong translation.", "",
+             f"Video:    {title}", f"Language: {lang_name}"]
+    if t_s is not None:
+        lines.append(f"At:       {clock(t_s)}")
+    if note:
+        lines += ["", "Note:", note]
+    lines += ["", f"Open the video: {link}",
+              "Open reports are on the processing page; mark one Done when it is fixed."]
+    return subject, "\n".join(lines) + "\n"
+
+
+@router.post("/{video_id}/translation-reports", status_code=201)
+def report_translation(video_id: UUID, body: ReportIn, tasks: BackgroundTasks,
+                       db: Connection = Depends(get_db), user: User = Depends(require("member"))):
+    """A member reports a missing or wrong translation; the admin gets an email. Reporting the
+    same video and language again updates the report (and emails again)."""
+    lang = body.lang.strip()
+    if lang:
+        _check(lang)
+    title = db.execute(text("SELECT title FROM videos WHERE id = :id AND removed_at IS NULL"),
+                       {"id": video_id}).scalar()
+    if title is None:
+        raise HTTPException(404, "Video not found")
+    today = db.execute(text("SELECT count(*) FROM translation_reports WHERE reporter_sub = :sub"
+                            " AND created_at > now() - interval '1 day'"), {"sub": user.sub}).scalar()
+    if today >= REPORTS_PER_MEMBER_PER_DAY:
+        raise HTTPException(429, "You've sent enough reports for today; thank you. Try again tomorrow.")
+    note = body.note.strip()
+    db.execute(
+        text(
+            """
+            INSERT INTO translation_reports (video_id, lang, t_s, note, reporter_sub, reporter_name)
+            VALUES (:id, :lang, :t, :note, :sub, :name)
+            ON CONFLICT (video_id, lang, reporter_sub) DO UPDATE
+               SET t_s = :t, note = :note, reporter_name = :name, created_at = now()
+            """
+        ),
+        {"id": video_id, "lang": lang, "t": body.t_s, "note": note, "sub": user.sub, "name": user.name},
+    )
+    lang_name = "Original (English lines)"
+    if lang:
+        lang_name = db.execute(text("SELECT lang_name FROM video_translations WHERE video_id = :id AND lang = :lang"),
+                               {"id": video_id, "lang": lang}).scalar() or lang
+    params = {"lang": lang} if lang else {}
+    if body.t_s is not None:
+        params["t"] = str(int(body.t_s))
+    link = f"{settings.public_base_url}/videos/{video_id}" + (f"?{urlencode(params)}" if params else "")
+    subject, text_body = report_email(title or "Untitled", lang_name, body.t_s, note, user.name, link)
+    tasks.add_task(mailer.send_email, subject, text_body)  # after the response: never slows or breaks it
+    return {"ok": True}

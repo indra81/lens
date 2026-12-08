@@ -378,6 +378,16 @@ have to wait for a visit to refresh one:
 
 It is recorded in the admin log.
 
+### Reported translations
+
+Members can report a translation that is missing or wrong: Translate menu → **Translation
+missing or wrong?** (an optional note, and the moment in the video). The report goes to
+`translation_reports` and is emailed to `ALERT_EMAIL_TO` (the same Gmail setup as the credits
+alert; without it the report is only listed), with a link to that moment in the translation.
+Processing → **Reported translations** lists the open ones; the check mark takes one off the list
+(recorded in the admin log). Reporting the same video and language again updates the report; at
+most 10 reports per member a day.
+
 ### Song lyrics
 
 Songs are transcribed too: each sung line is its own transcript line, marked as sung (♪ on the
