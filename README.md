@@ -388,6 +388,13 @@ Processing → **Reported translations** lists the open ones; the check mark tak
 (recorded in the admin log). Reporting the same video and language again updates the report; at
 most 10 reports per member a day.
 
+### Search log
+
+Every search from the search bar is logged in `search_log`: who, the words, and how many
+videos and moments it found. Processing → **Searches** shows the latest (tick **Only searches
+that found nothing** to see what members miss) and the most searched words of the last 30 days;
+click one to run it again (that is logged too).
+
 ### Song lyrics
 
 Songs are transcribed too: each sung line is its own transcript line, marked as sung (♪ on the

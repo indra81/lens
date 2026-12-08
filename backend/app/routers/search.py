@@ -4,6 +4,9 @@ shown or noted.
 /api/search is full-text (exact words, any form). /api/search/semantic finds moments by
 meaning instead, with the embeddings in the `chunks` table: "ancient flying machines" also finds
 a stretch about Vimanas that never uses those words.
+
+Each full-text search is logged in `search_log` (who, the words, how much was found) for the
+admin's processing page.
 """
 
 import logging
@@ -63,9 +66,16 @@ def search(
     q: str = Query(min_length=2, max_length=200),
     limit: int = Query(default=30, ge=1, le=100),
     db: Connection = Depends(get_db),
-    _: User = Depends(require("member")),
+    user: User = Depends(require("member")),
 ):
-    return {"videos": _videos(db, q), "moments": _moments(db, q, limit)}
+    videos, moments = _videos(db, q), _moments(db, q, limit)
+    # Logged for the admin (processing page): what members look for, and what finds nothing.
+    db.execute(
+        text("INSERT INTO search_log (user_sub, user_name, query, videos, moments)"
+             " VALUES (:sub, :name, :q, :videos, :moments)"),
+        {"sub": user.sub, "name": user.name, "q": " ".join(q.split()), "videos": len(videos), "moments": len(moments)},
+    )
+    return {"videos": videos, "moments": moments}
 
 
 def _videos(db: Connection, q: str, limit: int = 60) -> list[dict]:

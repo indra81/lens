@@ -246,3 +246,25 @@ def close_translation_report(report_id: int, db: Connection = Depends(get_db), u
         raise HTTPException(404, "Not on the list")
     audit.record(db, user, "report.done", f"\"{gone.title}\"", video_id=gone.video_id,
                  lang=gone.lang, reporter=gone.reporter_name)
+
+
+@router.get("/searches")
+def searches(limit: int = Query(default=200, ge=1, le=1000), db: Connection = Depends(get_db),
+             _: User = Depends(require("admin"))):
+    """What members searched for: the latest searches (with how much each found) and the most
+    searched words of the last 30 days."""
+    recent = db.execute(
+        text("SELECT id, at, user_name, query, videos, moments FROM search_log ORDER BY at DESC LIMIT :limit"),
+        {"limit": limit},
+    ).mappings()
+    top = db.execute(
+        text(
+            """
+            SELECT lower(query) AS query, count(*) AS times, count(DISTINCT user_sub) AS members,
+                   bool_or(videos + moments > 0) AS found
+            FROM search_log WHERE at > now() - interval '30 days'
+            GROUP BY 1 ORDER BY times DESC, max(at) DESC LIMIT 20
+            """
+        )
+    ).mappings()
+    return {"recent": [dict(r) for r in recent], "top": [dict(r) for r in top]}

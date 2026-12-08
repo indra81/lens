@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type TranslationReport } from '../api'
+import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type SearchLog, type TranslationReport } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
@@ -10,6 +10,14 @@ const showAudit = ref(false)
 const refusals = ref<RefusalVideo[]>([])
 const showRefusals = ref(false)
 const reports = ref<TranslationReport[]>([])
+const searchLog = ref<SearchLog | null>(null)
+const searchTab = ref<'recent' | 'top'>('recent')
+const onlyNotFound = ref(false)
+const showAllSearches = ref(false)
+const searchesShown = computed(() => {
+  const all = (searchLog.value?.recent ?? []).filter((s) => !onlyNotFound.value || s.videos + s.moments === 0)
+  return showAllSearches.value ? all : all.slice(0, 10)
+})
 const error = ref('')
 let timer: number | undefined
 
@@ -36,6 +44,7 @@ async function load() {
     audit.value = await api.audit()
     refusals.value = await api.refusals()
     reports.value = await api.translationReports()
+    searchLog.value = await api.searches()
     error.value = ''
   } catch (e) {
     error.value = String(e)
@@ -82,6 +91,16 @@ function passageLink(videoId: string, p: RefusedPassage) {
 async function dismiss(p: RefusedPassage) {
   await api.dismissRefusal(p.id)
   await load()
+}
+
+function searchLink(q: string) {
+  return `/search?q=${encodeURIComponent(q)}`
+}
+
+function found(videos: number, moments: number) {
+  if (!videos && !moments) return 'nothing found'
+  return [videos && `${videos} video${videos === 1 ? '' : 's'}`, moments && `${moments} moment${moments === 1 ? '' : 's'}`]
+    .filter(Boolean).join(', ')
 }
 
 function reportLink(r: TranslationReport) {
@@ -239,6 +258,43 @@ onUnmounted(() => window.clearInterval(timer))
           </template>
         </v-list-item>
       </v-list>
+    </v-card>
+
+    <!-- What members search for (search bar), and what found nothing -->
+    <v-card v-if="searchLog" variant="flat" border class="mt-4">
+      <v-card-title class="text-subtitle-1 d-flex align-center flex-wrap ga-2">
+        Searches
+        <v-spacer />
+        <v-btn-toggle v-model="searchTab" density="compact" variant="outlined" mandatory divided>
+          <v-btn value="recent" size="small">Latest</v-btn>
+          <v-btn value="top" size="small">Most searched (30 days)</v-btn>
+        </v-btn-toggle>
+      </v-card-title>
+      <template v-if="searchTab === 'recent'">
+        <div class="px-4 d-flex align-center">
+          <v-checkbox v-model="onlyNotFound" label="Only searches that found nothing" density="compact" hide-details />
+        </div>
+        <v-list v-if="searchesShown.length" density="compact" lines="two">
+          <v-list-item v-for="s in searchesShown" :key="s.id" :to="searchLink(s.query)" :title="`“${s.query}”`"
+                       :subtitle="`${s.user_name} · ${when(s.at)} · ${found(s.videos, s.moments)}`">
+            <template #prepend>
+              <v-icon :icon="s.videos + s.moments ? 'mdi-magnify' : 'mdi-magnify-close'"
+                      :color="s.videos + s.moments ? undefined : 'warning'" size="small" />
+            </template>
+          </v-list-item>
+        </v-list>
+        <v-card-text v-else class="text-medium-emphasis">No searches yet.</v-card-text>
+        <v-card-actions v-if="!showAllSearches && (searchLog.recent.length > 10)">
+          <v-btn size="small" variant="text" @click="showAllSearches = true">Show more</v-btn>
+        </v-card-actions>
+      </template>
+      <template v-else>
+        <v-list v-if="searchLog.top.length" density="compact">
+          <v-list-item v-for="t in searchLog.top" :key="t.query" :to="searchLink(t.query)" :title="`“${t.query}”`"
+                       :subtitle="`${t.times}× by ${t.members} member${t.members === 1 ? '' : 's'}${t.found ? '' : ' · nothing found'}`" />
+        </v-list>
+        <v-card-text v-else class="text-medium-emphasis">No searches in the last 30 days.</v-card-text>
+      </template>
     </v-card>
 
     <!-- Passages Gemini refused: gaps in the transcript, slides read locally, lines left untranslated -->

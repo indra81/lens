@@ -224,6 +224,11 @@ export interface TranslationReport {
   created_at: string
 }
 
+export interface SearchLog {
+  recent: { id: number; at: string; user_name: string; query: string; videos: number; moments: number }[]
+  top: { query: string; times: number; members: number; found: boolean }[]   // last 30 days
+}
+
 export interface AuditEntry {
   id: number
   at: string
@@ -246,6 +251,7 @@ export const api = {
   refresh: (videoId: string) => request<{ queued: boolean }>('POST', `/api/admin/videos/${videoId}/refresh`),
   refusals: () => request<RefusalVideo[]>('GET', '/api/admin/refusals'),
   dismissRefusal: (id: number) => request<void>('DELETE', `/api/admin/refusals/${id}`),
+  searches: () => request<SearchLog>('GET', '/api/admin/searches'),
   translationReports: () => request<TranslationReport[]>('GET', '/api/admin/translation-reports'),
   closeTranslationReport: (id: number) => request<void>('DELETE', `/api/admin/translation-reports/${id}`),
   reportTranslation: (videoId: string, lang: string, t_s: number | null, note: string) =>
