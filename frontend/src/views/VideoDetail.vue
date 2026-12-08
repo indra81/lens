@@ -589,14 +589,7 @@ onUnmounted(() => {
               />
             </div>
             <v-list-item v-if="tr && !langSearch" prepend-icon="mdi-undo" title="Original" @click="langMenu = false; showTranslation(null)" />
-            <v-list-item
-              v-if="!langSearch"
-              prepend-icon="mdi-flag-outline"
-              title="Translation missing or wrong?"
-              subtitle="Tell the admin"
-              @click="openReport"
-            />
-            <v-divider v-if="!langSearch" />
+            <v-divider v-if="tr && !langSearch" />
             <v-list-item
               v-if="typedLanguage"
               prepend-icon="mdi-plus"
@@ -653,6 +646,16 @@ onUnmounted(() => {
           @click="toggleDub"
         >
           Dubbed audio
+        </v-btn>
+        <v-btn
+          class="pill-btn"
+          variant="flat"
+          rounded="pill"
+          prepend-icon="mdi-flag-outline"
+          title="Tell the admin a translation is missing or wrong"
+          @click="openReport"
+        >
+          Report translation
         </v-btn>
       </div>
       <!-- What is happening: translation and dub progress, notes, admin actions -->
