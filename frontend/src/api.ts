@@ -28,7 +28,7 @@ export interface Episode { id: string; title: string; episode: number | null; du
 export interface SeriesSummary { id: number; name: string; slug: string; description: string | null; episode_count: number; total_duration_s: number | null; thumbnail_url: string | null }
 export interface SeriesDetail { id: number; name: string; slug: string; description: string | null; episodes: Episode[] }
 
-export interface Segment { start_s: number; end_s: number; text: string; language: string | null; translation: string | null; sung: boolean }
+export interface Segment { id: number; start_s: number; end_s: number; text: string; language: string | null; translation: string | null; sung: boolean }
 export interface Frame {
   id: number
   t_s: number
@@ -252,6 +252,10 @@ export const api = {
   refusals: () => request<RefusalVideo[]>('GET', '/api/admin/refusals'),
   dismissRefusal: (id: number) => request<void>('DELETE', `/api/admin/refusals/${id}`),
   searches: () => request<SearchLog>('GET', '/api/admin/searches'),
+  editSegment: (videoId: string, segmentId: number, text: string, translation: string | null) =>
+    request<{ id: number; text: string; translation: string | null }>('PATCH', `/api/admin/videos/${videoId}/segments/${segmentId}`, { text, translation }),
+  editSummary: (videoId: string, summary: string) =>
+    request<{ summary: string | null }>('PATCH', `/api/admin/videos/${videoId}/summary`, { summary }),
   translationReports: () => request<TranslationReport[]>('GET', '/api/admin/translation-reports'),
   closeTranslationReport: (id: number) => request<void>('DELETE', `/api/admin/translation-reports/${id}`),
   reportTranslation: (videoId: string, lang: string, t_s: number | null, note: string) =>

@@ -46,3 +46,14 @@ class TagMerge(BaseModel):
 class TagPair(BaseModel):
     tag_a: int
     tag_b: int
+
+
+class SegmentEdit(BaseModel):
+    """An admin's correction of one original transcript line (and its English translation)."""
+    text: str = Field(min_length=1, max_length=5000)
+    translation: str | None = Field(default=None, max_length=5000)
+
+
+class SummaryEdit(BaseModel):
+    """An admin's correction of a video's summary (the description under the title)."""
+    summary: str = Field(max_length=10000)

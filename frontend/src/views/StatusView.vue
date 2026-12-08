@@ -152,6 +152,8 @@ const ACTIONS: Record<string, string> = {
   'dub.delete': 'Dropped a dub',
   'refusal.dismiss': 'Took a refused passage off the list',
   'report.done': 'Closed a translation report',
+  'transcript.edit': 'Corrected a transcript line',
+  'summary.edit': 'Corrected a description',
 }
 
 function when(iso: string) {

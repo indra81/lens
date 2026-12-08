@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 from app import audit
 from app.auth import User, require
 from app.db import get_db
-from app.schemas import TagMerge, TagPair
+from app.schemas import SegmentEdit, SummaryEdit, TagMerge, TagPair
 from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, request_refresh
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -268,3 +268,43 @@ def searches(limit: int = Query(default=200, ge=1, le=1000), db: Connection = De
         )
     ).mappings()
     return {"recent": [dict(r) for r in recent], "top": [dict(r) for r in top]}
+
+
+@router.patch("/videos/{video_id}/segments/{segment_id}")
+def edit_segment(video_id: UUID, segment_id: int, body: SegmentEdit, db: Connection = Depends(get_db),
+                 user: User = Depends(require("admin"))):
+    """Corrects one line of the original transcript (and its English translation, for a line not
+    spoken in English). Saved translations into other languages keep their own line."""
+    old = db.execute(
+        text("SELECT s.text, s.translation, v.title FROM transcript_segments s JOIN videos v ON v.id = s.video_id"
+             " WHERE s.id = :sid AND s.video_id = :id FOR UPDATE OF s"),
+        {"sid": segment_id, "id": video_id},
+    ).first()
+    if not old:
+        raise HTTPException(404, "The transcript has no such line")
+    new_text = " ".join(body.text.split())
+    new_tr = " ".join(body.translation.split()) if body.translation is not None else old.translation
+    new_tr = new_tr or None
+    if (new_text, new_tr) != (old.text, old.translation):
+        db.execute(text("UPDATE transcript_segments SET text = :t, translation = :tr WHERE id = :sid"),
+                   {"t": new_text, "tr": new_tr, "sid": segment_id})
+        audit.record(db, user, "transcript.edit", f"\"{old.title}\"", video_id=video_id, segment=segment_id,
+                     old=old.text, new=new_text, old_translation=old.translation, new_translation=new_tr)
+    return {"id": segment_id, "text": new_text, "translation": new_tr}
+
+
+@router.patch("/videos/{video_id}/summary")
+def edit_summary(video_id: UUID, body: SummaryEdit, db: Connection = Depends(get_db),
+                 user: User = Depends(require("admin"))):
+    """Corrects the summary (the description under the title). It is kept when the summary is
+    made again; empty gives the next analysis the summary back."""
+    old = db.execute(text("SELECT summary, title FROM videos WHERE id = :id AND removed_at IS NULL FOR UPDATE"),
+                     {"id": video_id}).first()
+    if not old:
+        raise HTTPException(404, "Video not found")
+    summary = body.summary.strip() or None
+    if summary != old.summary:
+        db.execute(text("UPDATE videos SET summary = CAST(:s AS text), summary_edited = (CAST(:s AS text) IS NOT NULL), updated_at = now()"
+                        " WHERE id = :id"), {"s": summary, "id": video_id})
+        audit.record(db, user, "summary.edit", f"\"{old.title}\"", video_id=video_id, old=old.summary, new=summary)
+    return {"summary": summary}

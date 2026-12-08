@@ -171,6 +171,49 @@ async function saveLine() {
   }
 }
 
+// ---- Admins: correct the original transcript line or the summary --------------------------------
+const origEdit = ref<
+  | { kind: 'segment'; index: number; text: string; translation: string | null }
+  | { kind: 'summary'; text: string }
+  | null
+>(null)
+const origSaving = ref(false)
+const origError = ref('')
+function editSegment(index: number) {
+  const s = video.value!.transcript[index]
+  origEdit.value = { kind: 'segment', index, text: s.text, translation: s.translation }
+  origError.value = ''
+}
+function editSummary() {
+  if (shown.value) {
+    editLine('summary', '', video.value!.summary ?? '', shown.value.summary ?? '')
+    return
+  }
+  origEdit.value = { kind: 'summary', text: video.value!.summary ?? '' }
+  origError.value = ''
+}
+async function saveOriginal() {
+  const e = origEdit.value
+  const v = video.value
+  if (!e || !v) return
+  origSaving.value = true
+  try {
+    if (e.kind === 'segment') {
+      const seg = v.transcript[e.index]
+      const r = await api.editSegment(props.id, seg.id, e.text, e.translation)
+      seg.text = r.text
+      seg.translation = r.translation
+    } else {
+      v.summary = (await api.editSummary(props.id, e.text)).summary
+    }
+    origEdit.value = null
+  } catch (err) {
+    origError.value = String(err)
+  } finally {
+    origSaving.value = false
+  }
+}
+
 // ---- Members: report a missing or wrong translation (the admin gets an email) ------------------
 const report = ref<{ note: string; atTime: boolean; t: number; sent: boolean } | null>(null)
 const reportSending = ref(false)
@@ -562,7 +605,19 @@ onUnmounted(() => {
         </v-btn>
       </v-sheet>
 
-      <h1 class="text-h5 content-title mt-4 mb-1" dir="auto">{{ shown?.title || video.title || 'Untitled' }}</h1>
+      <h1 class="text-h5 content-title mt-4 mb-1 editable" dir="auto">
+        {{ shown?.title || video.title || 'Untitled' }}
+        <v-btn
+          v-if="me.isAdmin && shown"
+          class="edit-line"
+          icon="mdi-pencil-outline"
+          size="x-small"
+          variant="text"
+          density="comfortable"
+          title="Correct the translated title"
+          @click="editLine('title', '', video.title ?? '', shown.title ?? video.title ?? '')"
+        />
+      </h1>
       <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
         Analysis: {{ video.status }}
       </v-chip>
@@ -686,7 +741,19 @@ onUnmounted(() => {
         {{ trError }}
       </v-alert>
 
-      <p v-if="shown?.summary || video.summary" class="text-body-1 mt-4 mb-3" dir="auto">{{ shown?.summary || video.summary }}</p>
+      <p v-if="shown?.summary || video.summary || me.isAdmin" class="text-body-1 mt-4 mb-3 editable" dir="auto">
+        {{ shown?.summary || video.summary }}
+        <v-btn
+          v-if="me.isAdmin"
+          class="edit-line"
+          icon="mdi-pencil-outline"
+          size="x-small"
+          variant="text"
+          density="comfortable"
+          :title="shown ? 'Correct the translated description' : 'Correct the description'"
+          @click="editSummary"
+        />
+      </p>
 
       <!-- Tags: AI tags, member tags (removable by their author or an admin), add a tag -->
       <div class="d-flex flex-wrap align-center ga-2 mb-2">
@@ -802,6 +869,54 @@ onUnmounted(() => {
             <v-spacer />
             <v-btn variant="text" @click="lineEdit = null">Cancel</v-btn>
             <v-btn color="primary" variant="flat" :loading="lineSaving" :disabled="!lineEdit.text.trim()" @click="saveLine">Save</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog :model-value="!!origEdit" max-width="720" @update:model-value="origEdit = null">
+        <v-card v-if="origEdit">
+          <v-card-title class="text-subtitle-1">
+            {{ origEdit.kind === 'segment' ? 'Correct the transcript line' : 'Correct the description' }}
+          </v-card-title>
+          <v-card-text>
+            <v-textarea
+              v-model="origEdit.text"
+              :label="origEdit.kind === 'segment' ? 'What is said' : 'Description'"
+              auto-grow
+              :rows="origEdit.kind === 'segment' ? 2 : 4"
+              variant="outlined"
+              dir="auto"
+              autofocus
+              hide-details="auto"
+              :error-messages="origEdit.kind === 'segment' && origEdit.translation === null ? origError : ''"
+            />
+            <v-textarea
+              v-if="origEdit.kind === 'segment' && origEdit.translation !== null"
+              v-model="origEdit.translation"
+              label="English translation"
+              auto-grow
+              rows="2"
+              variant="outlined"
+              class="mt-3"
+              hide-details="auto"
+              :error-messages="origError"
+            />
+            <p v-if="origEdit.kind === 'summary' && origError" class="text-error text-caption mt-1">{{ origError }}</p>
+            <p class="text-caption text-medium-emphasis mt-2">
+              <template v-if="origEdit.kind === 'segment'">
+                Saved translations into other languages keep their own line; correct those from the translation.
+              </template>
+              <template v-else>
+                Kept when the summary is made again. Leave it empty to let the next analysis write it.
+                Saved translations keep their own description.
+              </template>
+            </p>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="origEdit = null">Cancel</v-btn>
+            <v-btn color="primary" variant="flat" :loading="origSaving"
+                   :disabled="origEdit.kind === 'segment' && !origEdit.text.trim()" @click="saveOriginal">Save</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
@@ -1028,6 +1143,16 @@ onUnmounted(() => {
             <template v-else>
               <span :class="{ sung: s.sung }">{{ s.text }}</span>
               <em v-if="s.translation" class="translation">{{ s.translation }}</em>
+              <v-btn
+                v-if="me.isAdmin"
+                class="edit-line"
+                icon="mdi-pencil-outline"
+                size="x-small"
+                variant="text"
+                density="comfortable"
+                title="Correct this transcript line"
+                @click.stop="editSegment(i)"
+              />
             </template>
           </div>
         </div>
@@ -1037,9 +1162,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* Admins' pencil on a translated transcript line: shown when the line is hovered or focused. */
-.segment .edit-line { opacity: 0; margin-left: 2px; }
-.segment:hover .edit-line, .edit-line:focus-visible { opacity: 0.7; }
+/* Admins' pencil on a transcript line, the title or the description: shown when hovered or focused. */
+.segment .edit-line, .editable .edit-line { opacity: 0; margin-left: 2px; }
+.segment:hover .edit-line, .editable:hover .edit-line, .edit-line:focus-visible { opacity: 0.7; }
 .original-line { white-space: pre-wrap; }
 .translate-btn, .pill-btn, .admin-btn { text-transform: none; letter-spacing: normal; font-weight: 600; }
 /* Player switches, the same in light and dark mode: off white with black text, on black with

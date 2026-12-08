@@ -1064,7 +1064,9 @@ def summarize_and_tag(ctx: Context) -> None:
     summary = (result.get("summary") or "").strip() or None
 
     with engine.begin() as db:
-        db.execute(text("UPDATE videos SET summary = :s, updated_at = now() WHERE id = :id"), {"s": summary, "id": ctx.id})
+        # A summary an admin corrected by hand is kept (summary_edited).
+        db.execute(text("UPDATE videos SET summary = CASE WHEN summary_edited THEN summary ELSE :s END,"
+                        " updated_at = now() WHERE id = :id"), {"s": summary, "id": ctx.id})
         old_tags = db.execute(
             text("DELETE FROM video_tags WHERE video_id = :id AND source = 'ai' RETURNING tag_id"), {"id": ctx.id}
         ).scalars().all()

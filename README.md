@@ -388,6 +388,22 @@ Processing → **Reported translations** lists the open ones; the check mark tak
 (recorded in the admin log). Reporting the same video and language again updates the report; at
 most 10 reports per member a day.
 
+### Corrections by admins
+
+Admins see a pencil when they hover a line (Processing → Admin actions records every change):
+
+- **Original transcript line** (no translation picked): the words, and the English translation
+  of a line not spoken in English. Saved translations into other languages keep their own line.
+- **Description** (the summary under the title): kept when the summary is made again
+  (`videos.summary_edited`; `make retag` and a reprocess leave it alone). Save it empty to let the
+  next analysis write it.
+- **Translated** transcript lines, text on screen, title and description (a translation picked):
+  only that language changes.
+
+Search by meaning still uses the old wording of a corrected line until the video is processed
+again; full-text search sees the change at once. A reprocess from scratch makes a new transcript,
+so corrected transcript lines are lost then.
+
 ### Search log
 
 Every search from the search bar is logged in `search_log`: who, the words, and how many
