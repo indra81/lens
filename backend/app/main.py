@@ -5,8 +5,8 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.db import engine
-from app.routers import (admin, community, connections, dubs, ingest, media, music, search, series, timeline,
-                         translations, videos)
+from app.routers import (admin, community, connections, dubs, fixes, ingest, media, music, search, series,
+                         timeline, translations, videos)
 
 # The app's own log lines (rejected tokens, video playback, admin actions) at INFO level; libraries
 # stay at WARNING (httpx would log every Drive request URL, which can carry the API key).
@@ -26,7 +26,8 @@ app = FastAPI(
 )
 
 for r in (ingest.router, videos.router, media.router, community.router, search.router, series.router, admin.router,
-          connections.router, music.router, timeline.router, translations.router, dubs.router):
+          connections.router, music.router, timeline.router, translations.router, dubs.router,
+          fixes.router):
     app.include_router(r)
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, formatWhen, type DubList, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
+import { api, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 
 const props = defineProps<{ id: string }>()
@@ -214,26 +214,34 @@ async function saveOriginal() {
   }
 }
 
-// ---- Members: report a missing or wrong translation (the admin gets an email) ------------------
-const report = ref<{ note: string; atTime: boolean; t: number; sent: boolean } | null>(null)
-const reportSending = ref(false)
-const reportError = ref('')
-function openReport() {
-  langMenu.value = false
-  report.value = { note: '', atTime: now.value > 1, t: now.value, sent: false }
-  reportError.value = ''
+// ---- Members: suggest a fix (the AI can get names and words wrong); the admin gets an email ----
+const FIX_PARTS: { value: FixPart; label: string }[] = [
+  { value: 'transcript', label: 'Transcript or names' },
+  { value: 'translation', label: 'Translation' },
+  { value: 'screen', label: 'Text on screen' },
+  { value: 'description', label: 'Title or description' },
+  { value: 'other', label: 'Something else' },
+]
+const fix = ref<{ part: FixPart; note: string; atTime: boolean; t: number; sent: boolean } | null>(null)
+const fixSending = ref(false)
+const fixError = ref('')
+const fixParts = computed(() => FIX_PARTS.filter((p) => p.value !== 'translation' || !!tr.value))
+function openFix() {
+  fix.value = { part: tr.value ? 'translation' : 'transcript', note: '', atTime: now.value > 1, t: now.value, sent: false }
+  fixError.value = ''
 }
-async function sendReport() {
-  const r = report.value
-  if (!r) return
-  reportSending.value = true
+async function sendFix() {
+  const f = fix.value
+  if (!f) return
+  fixSending.value = true
   try {
-    await api.reportTranslation(props.id, tr.value?.lang ?? '', r.atTime ? Math.floor(r.t) : null, r.note)
-    r.sent = true
+    const lang = f.part === 'translation' || f.part === 'screen' || f.part === 'description' ? tr.value?.lang ?? '' : ''
+    await api.suggestFix(props.id, f.part, lang, f.atTime ? Math.floor(f.t) : null, f.note)
+    f.sent = true
   } catch (err) {
-    reportError.value = String(err)
+    fixError.value = String(err)
   } finally {
-    reportSending.value = false
+    fixSending.value = false
   }
 }
 
@@ -706,11 +714,11 @@ onUnmounted(() => {
           class="pill-btn"
           variant="flat"
           rounded="pill"
-          prepend-icon="mdi-flag-outline"
-          title="Tell the admin a translation is missing or wrong"
-          @click="openReport"
+          prepend-icon="mdi-message-draw"
+          title="Tell the admin about a wrong name, word or translation"
+          @click="openFix"
         >
-          Report translation
+          Suggest a fix
         </v-btn>
       </div>
       <!-- What is happening: translation and dub progress, notes, admin actions -->
@@ -921,32 +929,36 @@ onUnmounted(() => {
         </v-card>
       </v-dialog>
 
-      <v-dialog :model-value="!!report" max-width="560" @update:model-value="report = null">
-        <v-card v-if="report">
-          <v-card-title class="text-subtitle-1">Report a missing or wrong translation</v-card-title>
-          <v-card-text v-if="report.sent">
+      <v-dialog :model-value="!!fix" max-width="580" @update:model-value="fix = null">
+        <v-card v-if="fix">
+          <v-card-title class="text-subtitle-1">Suggest a fix</v-card-title>
+          <v-card-text v-if="fix.sent">
             Thank you. The admin has been told and will have a look.
           </v-card-text>
           <v-card-text v-else>
-            <p class="text-body-2 mb-3">
-              {{ tr ? `Translation: ${langName(tr.lang)}` : 'The original, with its English lines' }}
+            <p class="text-body-2 text-medium-emphasis mb-3">
+              The transcript and translations are made by AI, so names and words can come out wrong.
+              What needs fixing?
             </p>
+            <v-chip-group v-model="fix.part" mandatory selected-class="text-primary" column class="mb-2">
+              <v-chip v-for="p in fixParts" :key="p.value" :value="p.value" variant="outlined" filter>{{ p.label }}</v-chip>
+            </v-chip-group>
             <v-textarea
-              v-model="report.note"
-              label="What is missing or wrong? (optional)"
-              placeholder="For example: the Italian song after the intro isn't translated"
+              v-model="fix.note"
+              label="Comment (optional)"
+              placeholder="For example: the name is Ribbentrop, not ribetrop"
               auto-grow
-              rows="2"
+              rows="3"
               variant="outlined"
               maxlength="1000"
               autofocus
               hide-details="auto"
-              :error-messages="reportError"
+              :error-messages="fixError"
             />
             <v-checkbox
-              v-if="report.t > 1"
-              v-model="report.atTime"
-              :label="`It's around ${formatTime(report.t)} in the video`"
+              v-if="fix.t > 1"
+              v-model="fix.atTime"
+              :label="`It's around ${formatTime(fix.t)} in the video`"
               density="compact"
               hide-details
               class="mt-2"
@@ -954,12 +966,12 @@ onUnmounted(() => {
           </v-card-text>
           <v-card-actions>
             <v-spacer />
-            <template v-if="report.sent">
-              <v-btn color="primary" variant="flat" @click="report = null">Close</v-btn>
+            <template v-if="fix.sent">
+              <v-btn color="primary" variant="flat" @click="fix = null">Close</v-btn>
             </template>
             <template v-else>
-              <v-btn variant="text" @click="report = null">Cancel</v-btn>
-              <v-btn color="primary" variant="flat" :loading="reportSending" @click="sendReport">Send</v-btn>
+              <v-btn variant="text" @click="fix = null">Cancel</v-btn>
+              <v-btn color="primary" variant="flat" :loading="fixSending" @click="sendFix">Send</v-btn>
             </template>
           </v-card-actions>
         </v-card>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type SearchLog, type TranslationReport } from '../api'
+import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type FixPart, type FixSuggestion, type SearchLog } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
@@ -9,7 +9,7 @@ const audit = ref<AuditEntry[]>([])
 const showAudit = ref(false)
 const refusals = ref<RefusalVideo[]>([])
 const showRefusals = ref(false)
-const reports = ref<TranslationReport[]>([])
+const fixes = ref<FixSuggestion[]>([])
 const searchLog = ref<SearchLog | null>(null)
 const searchTab = ref<'recent' | 'top'>('recent')
 const onlyNotFound = ref(false)
@@ -43,7 +43,7 @@ async function load() {
     status.value = await api.status()
     audit.value = await api.audit()
     refusals.value = await api.refusals()
-    reports.value = await api.translationReports()
+    fixes.value = await api.fixes()
     searchLog.value = await api.searches()
     error.value = ''
   } catch (e) {
@@ -103,21 +103,27 @@ function found(videos: number, moments: number) {
     .filter(Boolean).join(', ')
 }
 
-function reportLink(r: TranslationReport) {
+const PART_LABEL: Record<FixPart, string> = {
+  transcript: 'Transcript or names', translation: 'Translation', screen: 'Text on screen',
+  description: 'Title or description', other: 'Something else',
+}
+
+function fixLink(f: FixSuggestion) {
   const q = new URLSearchParams()
-  if (r.t_s != null) q.set('t', String(Math.floor(r.t_s)))
-  if (r.lang) q.set('lang', r.lang)
+  if (f.t_s != null) q.set('t', String(Math.floor(f.t_s)))
+  if (f.lang) q.set('lang', f.lang)
   const s = q.toString()
-  return `/videos/${r.video_id}${s ? '?' + s : ''}`
+  return `/videos/${f.video_id}${s ? '?' + s : ''}`
 }
 
-function reportTitle(r: TranslationReport) {
-  const at = r.t_s != null ? ` at ${clock(r.t_s)}` : ''
-  return `${r.title} · ${r.lang ? r.lang_name : 'Original (English lines)'}${at}`
+function fixTitle(f: FixSuggestion) {
+  const lang = f.lang ? ` (${f.lang_name})` : ''
+  const at = f.t_s != null ? ` at ${clock(f.t_s)}` : ''
+  return `${f.title} · ${PART_LABEL[f.part]}${lang}${at}`
 }
 
-async function closeReport(r: TranslationReport) {
-  await api.closeTranslationReport(r.id)
+async function closeFix(f: FixSuggestion) {
+  await api.closeFix(f.id)
   await load()
 }
 
@@ -151,7 +157,7 @@ const ACTIONS: Record<string, string> = {
   'translation.edit': 'Corrected a translated line',
   'dub.delete': 'Dropped a dub',
   'refusal.dismiss': 'Took a refused passage off the list',
-  'report.done': 'Closed a translation report',
+  'fix.done': 'Ticked off a suggested fix',
   'transcript.edit': 'Corrected a transcript line',
   'summary.edit': 'Corrected a description',
 }
@@ -245,18 +251,18 @@ onUnmounted(() => window.clearInterval(timer))
       </v-list>
     </v-card>
 
-    <!-- Translations members reported as missing or wrong (each one also sent an email) -->
-    <v-card v-if="reports.length" variant="flat" border class="mt-4">
+    <!-- Fixes members suggested: wrong names or words, translations (each one also sent an email) -->
+    <v-card v-if="fixes.length" variant="flat" border class="mt-4">
       <v-card-title class="text-subtitle-1 d-flex align-center">
-        Reported translations
-        <v-chip size="x-small" class="ml-2">{{ reports.length }}</v-chip>
+        Suggested fixes
+        <v-chip size="x-small" class="ml-2">{{ fixes.length }}</v-chip>
       </v-card-title>
       <v-list density="compact" lines="two">
-        <v-list-item v-for="r in reports" :key="r.id" :to="reportLink(r)" :title="reportTitle(r)"
-                     :subtitle="`${r.reporter_name} · ${when(r.created_at)}${r.note ? ' · “' + r.note + '”' : ''}`">
+        <v-list-item v-for="f in fixes" :key="f.id" :to="fixLink(f)" :title="fixTitle(f)"
+                     :subtitle="`${f.reporter_name} · ${when(f.created_at)}${f.note ? ' · “' + f.note + '”' : ''}`">
           <template #append>
             <v-btn size="small" variant="text" icon="mdi-check" title="Done: take off the list"
-                   @click.prevent.stop="closeReport(r)" />
+                   @click.prevent.stop="closeFix(f)" />
           </template>
         </v-list-item>
       </v-list>

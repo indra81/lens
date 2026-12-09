@@ -378,15 +378,16 @@ have to wait for a visit to refresh one:
 
 It is recorded in the admin log.
 
-### Reported translations
+### Suggest a fix
 
-Members can report a translation that is missing or wrong: **Report translation**, next to
-**Dubbed audio** on a video page (an optional note, and the moment in the video). The report goes to
-`translation_reports` and is emailed to `ALERT_EMAIL_TO` (the same Gmail setup as the credits
-alert; without it the report is only listed), with a link to that moment in the translation.
-Processing → **Reported translations** lists the open ones; the check mark takes one off the list
-(recorded in the admin log). Reporting the same video and language again updates the report; at
-most 10 reports per member a day.
+The AI transcribes and translates, so names and words can come out wrong. **Suggest a fix**
+(next to **Dubbed audio** on a video page) lets members say what: the transcript or names, the
+translation, text on screen, the title or description, or something else, with an optional
+comment and the moment in the video. It goes to `fix_suggestions` and is emailed to
+`ALERT_EMAIL_TO` (the same Gmail setup as the credits alert; without it, it is only listed), with
+a link to that moment. Processing → **Suggested fixes** lists the open ones; the check mark takes
+one off the list (recorded in the admin log). Suggesting again for the same video and part updates
+the earlier one; at most 10 suggestions per member a day.
 
 ### Corrections by admins
 
