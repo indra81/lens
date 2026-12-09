@@ -714,7 +714,7 @@ onUnmounted(() => {
           class="pill-btn"
           variant="flat"
           rounded="pill"
-          prepend-icon="mdi-message-draw"
+          prepend-icon="mdi-pencil-box-outline"
           title="Tell the admin about a wrong name, word or translation"
           @click="openFix"
         >
