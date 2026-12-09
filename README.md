@@ -665,7 +665,9 @@ access from GitHub (whose runners use thousands of changing addresses). The depl
 5. checks `https://<APP_DOMAIN>/api/health`.
 
 **Roll back or redeploy:** Actions → Deploy → *Run workflow*, with an earlier tag (its images are
-still in ghcr.io). Redeploying the current tag also puts changed secrets on the server.
+still in ghcr.io). Redeploying the current tag also puts changed secrets on the server. After
+recreating the api by hand on the server (`docker compose up -d` after a change), also run `docker compose restart nginx`: nginx keeps
+the old api address and answers 502 until it is restarted (the deploy does this itself).
 
 ### One-time setup
 

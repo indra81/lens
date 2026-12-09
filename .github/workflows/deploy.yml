@@ -212,6 +212,10 @@ jobs:
           cd "$APP_DIR"
           docker compose --env-file .env --env-file deploy.env pull api worker nginx
           docker compose --env-file .env --env-file deploy.env up -d --remove-orphans
+          # nginx looks up the api container's address once, when it starts. A recreated api gets
+          # a new one; when nginx itself wasn't recreated (same image, e.g. a redeploy of a tag)
+          # it kept the old address and every request got 502. Restarting it makes it look again.
+          docker compose --env-file .env --env-file deploy.env restart nginx
           if [ -f "$RUNNER_TEMP/keycloak-theme-changed" ]; then
             echo "Login theme changed: restarting Keycloak"
             docker compose --env-file .env --env-file deploy.env restart keycloak
