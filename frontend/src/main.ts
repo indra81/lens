@@ -24,9 +24,10 @@ const router = createRouter({
     { path: '/series', component: SeriesList },
     { path: '/series/:id', component: SeriesDetail, props: true },
     { path: '/search', component: SearchView },
-    { path: '/connections', component: ConnectionsView },
-    { path: '/music', component: MusicView },
-    { path: '/topics', component: TagsView },
+    // ownQuery: the page updates its own ?q= / ?tag= while in use, so it is kept, not reloaded.
+    { path: '/connections', component: ConnectionsView, meta: { ownQuery: true } },
+    { path: '/music', component: MusicView, meta: { ownQuery: true } },
+    { path: '/topics', component: TagsView, meta: { ownQuery: true } },
     { path: '/tags', redirect: '/topics' },  // old address
     { path: '/timeline', component: TimelineView, meta: { ownQuery: true } },
     { path: '/status', component: StatusView },
