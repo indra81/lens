@@ -229,8 +229,10 @@ jobs:
         env:
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
         run: |
+          # Asks this server itself (nginx on 127.0.0.1, with the real name and certificate), not
+          # through Cloudflare: its bot protection answers 403 to a script on a cloud server.
           for _ in $(seq 1 30); do
-            if curl -fsS --max-time 10 "https://$APP_DOMAIN/api/health" >/dev/null; then
+            if curl -fsS --max-time 10 --resolve "$APP_DOMAIN:443:127.0.0.1" "https://$APP_DOMAIN/api/health" >/dev/null; then
               echo "Healthy: https://$APP_DOMAIN ($IMAGE_TAG)"; exit 0
             fi
             sleep 10

@@ -175,6 +175,31 @@ picks up anything that was missed.
   highlighting (`SearchView.vue`). Keep it that way.
 - The Keycloak admin console is not on the internet: see **Security**.
 
+## Cloudflare
+
+The domain's DNS is at Cloudflare with the proxy on (orange cloud), so visitors reach Cloudflare
+and Cloudflare reaches the server. What that needs, and what is already arranged:
+
+- **SSL/TLS mode Full (strict)** in Cloudflare (SSL/TLS → Overview). The server keeps its own
+  Let's Encrypt certificate; "Flexible" would make Cloudflare talk plain HTTP to it, which nginx
+  redirects to HTTPS, in a loop.
+- **Certificates renew as before** (`make renew`, cron): Let's Encrypt's check goes through
+  Cloudflare to the server, which answers it on port 80 and, for when "Always Use HTTPS" is on,
+  also on 443. To test without renewing:
+  `docker compose --profile certbot run --rm certbot --dry-run` (in `/opt/lens`).
+- **Real visitor addresses:** nginx believes Cloudflare's `CF-Connecting-IP` header only from
+  Cloudflare's address ranges (listed at the top of `nginx/templates/default.conf.template`), so the
+  rate limits count each visitor, not each Cloudflare server, and the logs, the API and Keycloak
+  see the visitor. Cloudflare publishes the list at https://www.cloudflare.com/ips/; it changes
+  rarely, but compare it now and then.
+- **The deploy's health check** asks the server itself (`curl --resolve …:127.0.0.1`), not through
+  Cloudflare, whose bot protection answers 403 to a script on a cloud server.
+- **Videos** stream through Cloudflare uncached (`/api/stream/…` has no file extension, so
+  Cloudflare passes it on). Seeking and long videos work: each part is its own short request.
+  Cloudflare's free plan isn't meant for serving a lot of video; for a small audience that's
+  fine, and with a growing one turn the proxy off (grey cloud) for the site's record.
+- Turning the proxy off (DNS only) needs no change on the server: everything above keeps working.
+
 ## Security
 
 What protects the site, and what to do when it gets in the way.
