@@ -405,6 +405,15 @@ Search by meaning still uses the old wording of a corrected line until the video
 again; full-text search sees the change at once. A reprocess from scratch makes a new transcript,
 so corrected transcript lines are lost then.
 
+### Watch progress
+
+Like YouTube, each member's place in each video is kept (`watch_progress`): the player saves it
+every 10 seconds while playing, on pause, at the end and when the page is left. Thumbnails (video
+list, search, series) show a red bar for how far they got, and **Watched** once a video was seen
+to the end (its last 8%, or for videos of 10 minutes and more its last 30 seconds). Opening a
+started video continues where they left off ("Start from the beginning" goes back); a watched one
+starts at the beginning and offers **Mark as not watched**. Each member only sees their own.
+
 ### Search log
 
 Every search from the search bar is logged in `search_log`: who, the words, and how many

@@ -178,9 +178,10 @@ export interface DubList {
   dubs: Record<string, Dub>
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
   const res = await fetch(path, {
     method,
+    keepalive,  // still sent when the page is closing (the last watch position)
     headers: {
       Authorization: `Bearer ${await getToken()}`,
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -232,6 +233,13 @@ export interface SearchLog {
   top: { query: string; times: number; members: number; found: boolean }[]   // last 30 days
 }
 
+export interface WatchProgress {
+  video_id: string
+  position_s: number
+  duration_s: number
+  watched: boolean
+}
+
 export interface AuditEntry {
   id: number
   at: string
@@ -259,6 +267,10 @@ export const api = {
     request<{ id: number; text: string; translation: string | null }>('PATCH', `/api/admin/videos/${videoId}/segments/${segmentId}`, { text, translation }),
   editSummary: (videoId: string, summary: string) =>
     request<{ summary: string | null }>('PATCH', `/api/admin/videos/${videoId}/summary`, { summary }),
+  myProgress: () => request<WatchProgress[]>('GET', '/api/me/progress'),
+  saveProgress: (videoId: string, position_s: number, duration_s: number, keepalive = false) =>
+    request<void>('PUT', `/api/videos/${videoId}/progress`, { position_s, duration_s }, keepalive),
+  clearProgress: (videoId: string) => request<void>('DELETE', `/api/videos/${videoId}/progress`),
   fixes: () => request<FixSuggestion[]>('GET', '/api/admin/fixes'),
   closeFix: (id: number) => request<void>('DELETE', `/api/admin/fixes/${id}`),
   suggestFix: (videoId: string, part: FixPart, lang: string, t_s: number | null, note: string) =>

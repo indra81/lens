@@ -103,6 +103,7 @@ watch(
           <ThumbCard
             :to="`/videos/${v.video_id}`"
             :thumbnail="v.thumbnail_url"
+            :video-id="v.video_id"
             :title="v.title || 'Untitled'"
             :overline="v.series_name"
             :badge="v.duration_s ? formatTime(v.duration_s) : null"

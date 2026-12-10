@@ -619,3 +619,13 @@ def test_fix_email():
     assert body.rstrip().splitlines()[-2].endswith("t=754")
     _, plain = fix_email("X", "translation", "Dutch", None, "", "Bo", "https://example.org/videos/2")
     assert "At:" not in plain and "Comment:" not in plain and "Showing:  Dutch" in plain
+
+
+def test_is_watched():
+    from app.routers.progress import is_watched
+
+    assert not is_watched(60, 600)
+    assert is_watched(560, 600)      # last 8%
+    assert is_watched(3570, 3600)    # last 30 seconds of an hour
+    assert not is_watched(3000, 3600)
+    assert not is_watched(20, 40) and is_watched(37, 40)  # a short clip: only its last 8%

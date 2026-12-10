@@ -55,7 +55,11 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 .search { max-width: 460px; min-width: 160px; }
 
 /* Cards with a 16:9 thumbnail */
-.thumb-card .badge, .v-img .badge { position: absolute; right: 6px; bottom: 6px; opacity: 0.85; }
+.thumb-card .badge, .v-img .badge { position: absolute; right: 6px; bottom: 10px; opacity: 0.85; }
+/* Watch progress on thumbnails, like YouTube: a red bar along the bottom, "Watched" top left. */
+.watch-track { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, 0.45); }
+.watch-fill { height: 100%; background: #e00; }
+.thumb-card .watched, .v-img .watched { position: absolute; left: 6px; top: 6px; opacity: 0.85; }
 .title-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .clamp-4 { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

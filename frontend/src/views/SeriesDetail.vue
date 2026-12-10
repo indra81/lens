@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, formatTime, type SeriesDetail } from '../api'
+import { loadProgress, progressOf, progressShare } from '../progress'
 
 const props = defineProps<{ id: string }>()
 const series = ref<SeriesDetail | null>(null)
@@ -9,6 +10,7 @@ const error = ref('')
 const totalDuration = computed(() => series.value?.episodes.reduce((sum, e) => sum + (e.duration_s ?? 0), 0) ?? 0)
 
 onMounted(async () => {
+  loadProgress()
   try {
     series.value = await api.series(props.id)
   } catch (e) {
@@ -47,9 +49,15 @@ onMounted(async () => {
             <template #prepend>
               <div class="ep-number text-h6 text-medium-emphasis mr-3">{{ e.episode ?? i + 1 }}</div>
               <v-img :src="e.thumbnail_url ?? undefined" width="160" aspect-ratio="16/9" cover class="rounded mr-4 bg-surface-variant">
+                <v-chip v-if="progressOf(e.id)?.watched" class="watched" size="x-small" variant="flat" color="black" prepend-icon="mdi-check">
+                  Watched
+                </v-chip>
                 <v-chip v-if="e.duration_s" class="badge" size="x-small" variant="flat" color="black">
                   {{ formatTime(e.duration_s) }}
                 </v-chip>
+                <div v-if="progressShare(e.id) > 0" class="watch-track">
+                  <div class="watch-fill" :style="{ width: `${Math.max(progressShare(e.id) * 100, 2)}%` }" />
+                </div>
               </v-img>
             </template>
             <v-list-item-title class="text-wrap font-weight-medium">{{ e.title || 'Untitled' }}</v-list-item-title>

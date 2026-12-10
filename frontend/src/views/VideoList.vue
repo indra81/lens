@@ -84,6 +84,7 @@ onMounted(() => load())
       <ThumbCard
         :to="`/videos/${v.id}`"
         :thumbnail="v.thumbnail_url"
+        :video-id="v.id"
         :title="v.title"
         :overline="v.series_name ? `${v.series_name}${v.episode ? ` · Ep ${v.episode}` : ''}` : null"
         :badge="v.duration_s ? formatTime(v.duration_s) : null"

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
+import { clearProgress, loadProgress, progressOf, saveProgress } from '../progress'
 
 const props = defineProps<{ id: string }>()
 const route = useRoute()
@@ -459,6 +460,17 @@ async function load() {
     if (t > 0) {
       await nextTick()
       player.value?.addEventListener('loadedmetadata', () => seek(t), { once: true })
+    } else {
+      // Where the member left off: start there (not playing yet), unless watched to the end.
+      await loadProgress()
+      const p = progressOf(props.id)
+      if (p && !p.watched && p.position_s > 10 && p.position_s < p.duration_s - 10) {
+        await nextTick()
+        player.value?.addEventListener('loadedmetadata', () => {
+          if (player.value) player.value.currentTime = Math.max(0, p.position_s - 3)
+          resumedFrom.value = p.position_s
+        }, { once: true })
+      }
     }
   } catch (e) {
     error.value = String(e)
@@ -471,6 +483,29 @@ let renewedAt = 0
 let lastPos = 0   // last real position (a failed or new link reports 0)
 let lastTick = 0  // when the position last moved, to tell whether it was playing
 
+// ---- Watch progress (the red bar on thumbnails): saved every 10 s while playing, on pause, at
+// the end and when leaving the page.
+const resumedFrom = ref<number | null>(null)
+const watchedIt = computed(() => !!progressOf(props.id)?.watched)
+let lastSaved = 0
+function savePosition(keepalive = false) {
+  const p = player.value
+  if (!p || !Number.isFinite(p.duration) || !p.duration) return
+  const pos = p.currentTime || lastPos
+  if (pos < 1) return
+  saveProgress(props.id, pos, p.duration, keepalive)
+  lastSaved = Date.now()
+}
+function startOver() {
+  resumedFrom.value = null
+  if (player.value) player.value.currentTime = 0
+}
+async function markNotWatched() {
+  await clearProgress(props.id)
+  resumedFrom.value = null
+}
+const onPageHide = () => savePosition(true)
+
 function onTime() {
   const t = player.value?.currentTime ?? 0
   now.value = t
@@ -479,6 +514,7 @@ function onTime() {
     lastPos = t
     lastTick = Date.now()
   }
+  if (Date.now() - lastSaved > 10_000 && player.value && !player.value.paused) savePosition()
 }
 
 async function renewStream() {
@@ -548,8 +584,13 @@ async function deleteNote(id: number) {
   if (video.value) video.value.notes = video.value.notes.filter((n) => n.id !== id)
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('pagehide', onPageHide)
+})
 onUnmounted(() => {
+  savePosition(true)
+  window.removeEventListener('pagehide', onPageHide)
   clearTimeout(pollTimer)
   clearTimeout(dubTimer)
   audioCtx?.close().catch(() => {})
@@ -573,7 +614,8 @@ onUnmounted(() => {
           @timeupdate="onTime"
           @error="renewStream"
           @play="syncDub(true)"
-          @pause="syncDub()"
+          @pause="syncDub(); savePosition()"
+          @ended="savePosition()"
           @seeked="syncDub(true)"
           @waiting="syncDub()"
           @playing="syncDub(true)"
@@ -613,6 +655,16 @@ onUnmounted(() => {
         </v-btn>
       </v-sheet>
 
+      <div v-if="resumedFrom !== null || watchedIt" class="text-caption text-medium-emphasis mt-2">
+        <template v-if="resumedFrom !== null">
+          <v-icon icon="mdi-history" size="x-small" /> Continuing where you left off ({{ formatTime(resumedFrom) }}).
+          <a href="#" class="text-primary" @click.prevent="startOver">Start from the beginning</a>
+        </template>
+        <template v-else>
+          <v-icon icon="mdi-check" size="x-small" /> You've watched this.
+          <a href="#" class="text-primary" @click.prevent="markNotWatched">Mark as not watched</a>
+        </template>
+      </div>
       <h1 class="text-h5 content-title mt-4 mb-1 editable" dir="auto">
         {{ shown?.title || video.title || 'Untitled' }}
         <v-btn
