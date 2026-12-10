@@ -15,9 +15,27 @@ export async function initAuth(): Promise<void> {
   })
 }
 
+let redirecting = false
+
+/** The login session is over (idle too long, past its maximum, or ended by an admin):
+ *  go to the login page, which brings the member back to this page afterwards. */
+export function sessionExpired(): void {
+  if (redirecting) return
+  redirecting = true
+  keycloak.login({ redirectUri: window.location.href })
+}
+
 export async function getToken(): Promise<string> {
-  // Refresh when the token expires within 30 seconds.
-  await keycloak.updateToken(30)
+  try {
+    // Refresh when the token expires within 30 seconds.
+    await keycloak.updateToken(30)
+  } catch (e) {
+    // Keycloak refused the refresh (it signs the member out in keycloak-js), or the
+    // refresh token itself ran out. Anything else, like a network error, stays an error.
+    const exp = keycloak.refreshTokenParsed?.exp
+    if (!keycloak.authenticated || (exp !== undefined && exp * 1000 < Date.now())) sessionExpired()
+    throw e
+  }
   return keycloak.token!
 }
 
