@@ -10,7 +10,7 @@
 #     - password policy: at least 10 characters, not the username or email (asked at the next
 #       password change; current passwords keep working)
 #     - brute-force protection: 10 wrong passwords lock the account for a while, growing to 15 min
-#     - the Lens login pages, with the name from KEYCLOAK_APP_NAME (default: APP_NAME)
+#     - the Lens login pages and account pages, with the name from KEYCLOAK_APP_NAME (default: APP_NAME)
 #     - two-step sign-in stays optional: members can add an authenticator app themselves
 #       (Account & security in the site's menu). To require it, see README "Security".
 #

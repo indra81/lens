@@ -2,6 +2,7 @@
   "realm": "lens",
   "displayName": "${KEYCLOAK_APP_NAME}",
   "loginTheme": "lens",
+  "accountTheme": "lens",
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,

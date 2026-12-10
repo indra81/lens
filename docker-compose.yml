@@ -67,7 +67,7 @@ services:
       LENS_INGEST_CLIENT_SECRET: ${LENS_INGEST_CLIENT_SECRET}
     volumes:
       - ./keycloak/realm-lens.json:/opt/keycloak/data/import/realm-lens.json:ro
-      - ./keycloak/themes/lens:/opt/keycloak/themes/lens:ro  # login pages in the Lens look
+      - ./keycloak/themes/lens:/opt/keycloak/themes/lens:ro  # login and account pages in the Lens look
     ports:
       - "127.0.0.1:8081:8080"   # admin console via SSH tunnel only; not reachable from outside
     depends_on:

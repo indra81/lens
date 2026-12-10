@@ -99,6 +99,7 @@ def security(token: str) -> None:
         "failureFactor": 10,
         "passwordPolicy": "length(10) and notUsername and notEmail",
         "loginTheme": "lens",
+        "accountTheme": "lens",
         "displayName": os.environ.get("KEYCLOAK_APP_NAME") or "Lens",
     })
     update_realm(token, "master", {**lockout, "failureFactor": 5})

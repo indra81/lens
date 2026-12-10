@@ -543,6 +543,18 @@ The sign-in pages use the `lens` Keycloak theme in `keycloak/themes/lens`: the L
 - Other picture: replace `keycloak/themes/lens/login/resources/img/background.jpg` and adjust
   `background-position` in `frontend/src/keycloak/login.css`.
 
+### Account pages
+
+The account pages (Account & security in the site's menu: personal info, password,
+authenticator app, devices) use the same `lens` theme, in `keycloak/themes/lens/account`. They
+are Keycloak's own account console (`keycloak.v3`) with only a stylesheet on top
+(`resources/css/lens-account.css`: the site's fonts, colours and square corners, titles like the
+site's), the Lens logo, and a small script that puts the name from `KEYCLOAK_APP_NAME` next to
+it. Nothing to build; the console itself comes from Keycloak, so Keycloak upgrades keep working
+(check the pages after one, in case PatternFly class names changed). Light or dark follows the
+device setting, as the console does. Turned on like the login pages (`accountTheme`, set by
+`make keycloak-security`; by hand: Realm settings → Themes → Account theme → `lens`).
+
 ## Backups
 
 Every night `scripts/backup.sh` dumps both databases (`lens` and `keycloak`, one right after

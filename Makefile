@@ -45,7 +45,7 @@ dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file 
 login-theme-build: ## Build the Keycloak login pages (frontend/src/keycloak -> keycloak/themes/lens); commit the result
 	cd frontend && npm run build:keycloak
 
-keycloak-security: ## Keycloak: admin console via tunnel only, password policy, brute-force limits, 2FA for admins, login theme
+keycloak-security: ## Keycloak: admin console via tunnel only, password policy, brute-force limits, 2FA for admins, login and account theme
 	scripts/keycloak-security.sh
 
 login-theme-use: keycloak-security ## Keycloak: show the Lens login pages (part of keycloak-security)

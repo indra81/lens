@@ -1,0 +1,133 @@
+/* Lens look for Keycloak's account console (PatternFly 5): the app's fonts, colours and square
+   corners, a white top bar with the name next to the logo, and section titles like the app's.
+   Light and dark follow the device setting, as the console itself does. */
+
+@font-face { font-family: 'PT Sans'; font-weight: 400; font-display: swap; src: url(../fonts/pt-sans-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'PT Sans'; font-weight: 700; font-display: swap; src: url(../fonts/pt-sans-latin-700-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Work Sans'; font-weight: 700; font-display: swap; src: url(../fonts/work-sans-latin-700-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Work Sans'; font-weight: 900; font-display: swap; src: url(../fonts/work-sans-latin-900-normal.woff2) format('woff2'); }
+
+:root {
+  --lens-primary: #42a5f6;
+  --lens-primary-hover: #1e88e5;
+  --lens-background: #f7f8fa;
+  --lens-surface: #ffffff;
+  --lens-text: #1b1b1b;
+  --lens-border: rgba(0, 0, 0, 0.12);
+
+  --pf-v5-global--FontFamily--text: 'PT Sans', sans-serif;
+  --pf-v5-global--FontFamily--heading: 'Work Sans', sans-serif;
+  --pf-v5-global--FontFamily--redhat-updated--text: 'PT Sans', sans-serif;
+  --pf-v5-global--FontFamily--redhat-updated--heading: 'Work Sans', sans-serif;
+  --pf-v5-global--primary-color--100: var(--lens-primary);
+  --pf-v5-global--primary-color--200: var(--lens-primary-hover);
+  --pf-v5-global--link--Color: var(--lens-primary-hover);
+  --pf-v5-global--link--Color--hover: var(--lens-primary-hover);
+  --pf-v5-global--active-color--100: var(--lens-primary);
+  --pf-v5-global--BorderRadius--sm: 0;
+  --pf-v5-global--BorderRadius--lg: 0;
+  --pf-v5-global--BackgroundColor--200: var(--lens-background);
+}
+
+html.pf-v5-theme-dark {
+  --lens-primary: #50778d;
+  --lens-primary-hover: #6a93aa;
+  --lens-background: #121212;
+  --lens-surface: #1d1d1d;
+  --lens-text: #eeeeee;
+  --lens-border: rgba(255, 255, 255, 0.12);
+
+  --pf-v5-global--link--Color: #8fb6cc;
+  --pf-v5-global--link--Color--hover: #a9c8d9;
+  --pf-v5-global--BackgroundColor--100: var(--lens-surface);
+  --pf-v5-global--BackgroundColor--200: var(--lens-background);
+}
+
+body { font-family: 'PT Sans', sans-serif; }
+
+/* Top bar: white (dark: surface), a thin line under it, the logo and the name in Work Sans. */
+.pf-v5-c-masthead {
+  --pf-v5-c-masthead--BackgroundColor: var(--lens-surface);
+  --pf-v5-c-masthead--m-display-inline--BackgroundColor: var(--lens-surface);
+  color: var(--lens-text);
+  border-bottom: 1px solid var(--lens-border);
+}
+.pf-v5-c-masthead .pf-v5-c-toolbar { --pf-v5-c-toolbar--BackgroundColor: transparent; background: transparent; }
+.pf-v5-c-masthead .pf-v5-c-button.pf-m-plain,
+.pf-v5-c-masthead .pf-v5-c-menu-toggle { color: var(--lens-text); }
+.pf-v5-c-masthead__brand { display: inline-flex; align-items: center; gap: 12px; color: var(--lens-text); text-decoration: none; }
+.pf-v5-c-masthead__brand:hover { color: var(--lens-text); text-decoration: none; }
+.pf-v5-c-masthead__brand img { height: 40px; width: 40px; max-height: none; }
+.lens-brand-name {
+  font-family: 'Work Sans', sans-serif; font-weight: 900; text-transform: uppercase;
+  letter-spacing: 0.05rem; font-size: 1.15rem; line-height: 1.15;
+}
+@media (max-width: 767px) {
+  /* One row on phones too: menu, logo and name (which may wrap), user menu. */
+  .pf-v5-c-masthead { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pf-v5-c-masthead__brand { grid-column: 2; min-width: 0; gap: 8px; }
+  .pf-v5-c-masthead__content { grid-column: 3; grid-row: 1; width: auto; }
+  .pf-v5-c-masthead__brand img { height: 32px; width: 32px; flex-shrink: 0; }
+  .lens-brand-name { font-size: clamp(0.72rem, 3.4vw, 1.05rem); }
+}
+
+/* Pages: the app's background; cards and sections on the surface colour. */
+.pf-v5-c-page { --pf-v5-c-page--BackgroundColor: var(--lens-background); }
+.pf-v5-c-page__main-section.pf-m-light { --pf-v5-c-page__main-section--m-light--BackgroundColor: var(--lens-surface); }
+
+/* Page titles like the app's: Work Sans, capitals, spaced, a short line under it. */
+.pf-v5-c-page__main-section h1.pf-v5-c-title.pf-m-2xl {
+  position: relative; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.1875rem; font-size: 1.5rem; padding-bottom: 0.6rem; margin-bottom: 0.6rem;
+}
+.pf-v5-c-page__main-section h1.pf-v5-c-title.pf-m-2xl::after {
+  content: ''; position: absolute; left: 0; bottom: 0; width: 28px; height: 3px; background: var(--lens-primary);
+}
+.pf-v5-c-title { font-family: 'Work Sans', sans-serif; font-weight: 700; }
+
+/* Side menu: the current page marked with the primary colour, like the app's tabs. */
+.pf-v5-c-page__sidebar {
+  --pf-v5-c-page__sidebar--BackgroundColor: var(--lens-surface);
+  border-right: 1px solid var(--lens-border);
+}
+.pf-v5-c-nav {
+  --pf-v5-c-nav__link--Color: var(--lens-text);
+  --pf-v5-c-nav__link--hover--Color: var(--lens-primary-hover);
+  --pf-v5-c-nav__link--m-current--Color: var(--lens-primary-hover);
+  --pf-v5-c-nav__link--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--hover--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--m-current--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--focus--BackgroundColor: transparent;
+  --pf-v5-c-nav__link--active--BackgroundColor: transparent;
+}
+.pf-v5-c-nav__link { font-weight: 700; letter-spacing: 0.02rem; }
+.pf-v5-c-nav__link.pf-m-current { box-shadow: inset 3px 0 0 var(--lens-primary); }
+html.pf-v5-theme-dark .pf-v5-c-nav__link.pf-m-current { color: #a9c8d9; }
+
+/* Buttons: square, bold, capitals; primary in the Lens blue. */
+.pf-v5-c-button { border-radius: 0; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06rem; font-size: 0.875rem; }
+.pf-v5-c-button.pf-m-plain, .pf-v5-c-button.pf-m-inline { text-transform: none; letter-spacing: normal; font-weight: 400; }
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--lens-primary);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--lens-primary-hover);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--lens-primary-hover);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--lens-primary-hover);
+  --pf-v5-c-button--m-primary--Color: #fff;
+}
+.pf-v5-c-button.pf-m-secondary {
+  --pf-v5-c-button--m-secondary--Color: var(--lens-primary-hover);
+  --pf-v5-c-button--after--BorderColor: var(--lens-primary);
+}
+html.pf-v5-theme-dark .pf-v5-c-button.pf-m-secondary { --pf-v5-c-button--m-secondary--Color: #a9c8d9; }
+
+/* Fields: square, outlined like the app's. */
+.pf-v5-c-form-control { border-radius: 0; }
+.pf-v5-c-form-control::before { border-radius: 0; }
+.pf-v5-c-form-control:focus-within { --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--lens-primary); }
+
+/* Cards and data lists: square, a thin border instead of a shadow. */
+.pf-v5-c-card { border-radius: 0; box-shadow: none; border: 1px solid var(--lens-border); }
+.pf-v5-c-data-list { border-radius: 0; }
+
+/* "Jump to section": the current item in the primary colour. */
+.pf-v5-c-jump-links { --pf-v5-c-jump-links__link--before--BorderColor: var(--lens-border); --pf-v5-c-jump-links__item--m-current__link--before--BorderColor: var(--lens-primary); }

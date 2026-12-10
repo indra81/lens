@@ -196,7 +196,7 @@ jobs:
           # The login theme as a whole, so files removed from it go on the server too.
           mkdir -p "$APP_DIR/keycloak/themes"
           rsync -a --delete keycloak/themes/ "$APP_DIR/keycloak/themes/"
-          # Keycloak caches its themes: restart it after the next step when the login pages changed.
+          # Keycloak caches its themes: restart it after the next step when the login or account pages changed.
           [ "$before" = "$(theme_sum)" ] || touch "$RUNNER_TEMP/keycloak-theme-changed"
 
       - name: Pull images and restart
