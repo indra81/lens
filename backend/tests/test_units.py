@@ -629,3 +629,13 @@ def test_is_watched():
     assert is_watched(3570, 3600)    # last 30 seconds of an hour
     assert not is_watched(3000, 3600)
     assert not is_watched(20, 40) and is_watched(37, 40)  # a short clip: only its last 8%
+
+
+def test_high_contrast():
+    from PIL import Image
+    from worker.pipeline import high_contrast
+    img = Image.new("RGB", (100, 50), (60, 60, 60))
+    img.putpixel((10, 10), (120, 120, 120))  # light-grey "text" on dark grey
+    out = high_contrast(img)
+    assert out.mode == "L" and out.size == (200, 100)
+    assert out.getpixel((21, 21)) - out.getpixel((80, 80)) > 120 - 60  # the gap grew

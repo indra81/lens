@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageStat
+from PIL import Image, ImageEnhance, ImageOps, ImageStat
 from sqlalchemy import text
 
 from app import embeddings
@@ -576,8 +576,7 @@ def tidy_ocr(raw: str) -> str:
     return "\n\n".join(out)
 
 
-def read_text_locally(path: Path) -> str:
-    """The text on a frame, read by Tesseract (English). Empty when there is none or it fails."""
+def _tesseract(path: Path) -> str:
     try:
         r = subprocess.run(["tesseract", str(path), "-", "-l", "eng", "--psm", "3"],
                            capture_output=True, text=True, timeout=60)
@@ -586,6 +585,35 @@ def read_text_locally(path: Path) -> str:
         return ""
     words = tidy_ocr(r.stdout)
     return words if len(words) >= 20 else ""
+
+
+def high_contrast(img: Image.Image) -> Image.Image:
+    """A copy Tesseract reads better: grey, twice the size, and 2.2 times the contrast. For dim
+    slides (light-grey text on a dark-grey page, a darkened scan), where Tesseract's
+    black-and-white split loses the text in the background. (Stretching the darkest to the
+    lightest pixel isn't enough: black bars or redaction boxes already span the full range.)"""
+    grey = ImageOps.grayscale(img)
+    grey = grey.resize((grey.width * 2, grey.height * 2), Image.LANCZOS)
+    return ImageEnhance.Contrast(grey).enhance(2.2)
+
+
+def read_text_locally(path: Path) -> str:
+    """The text on a frame, read by Tesseract (English); when that finds nothing, again on a
+    high-contrast copy. Empty when there is none or it fails."""
+    words = _tesseract(path)
+    if words:
+        return words
+    try:
+        with Image.open(path) as img:
+            enhanced = path.with_name(path.stem + "-contrast.png")
+            high_contrast(img).save(enhanced)
+    except OSError as exc:
+        log.warning("high-contrast copy of %s failed: %s", path.name, exc)
+        return ""
+    try:
+        return _tesseract(enhanced)
+    finally:
+        enhanced.unlink(missing_ok=True)
 
 
 def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = "",
