@@ -30,9 +30,17 @@ const router = createRouter({
     { path: '/topics', component: TagsView, meta: { ownQuery: true } },
     { path: '/tags', redirect: '/topics' },  // old address
     { path: '/timeline', component: TimelineView, meta: { ownQuery: true } },
+    // Loaded when first opened: Leaflet isn't needed on the other pages.
+    { path: '/map', component: () => import('./views/MapView.vue'), meta: { ownQuery: true } },
     { path: '/status', component: StatusView },
   ],
-  scrollBehavior: () => ({ top: 0 }),
+  // A new page starts at the top; Back returns to where you were. Pages that keep their own
+  // state in the address (ownQuery: filters, the selected place) keep their scroll position.
+  scrollBehavior: (to, from, saved) => {
+    if (saved) return saved
+    if (to.path === from.path && to.meta.ownQuery) return false
+    return { top: 0 }
+  },
 })
 
 document.title = APP_NAME

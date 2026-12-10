@@ -197,6 +197,48 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
+/** A place or landmark topic on the Map page. */
+export interface MapPlace {
+  id: number
+  slug: string
+  name: string
+  kind: 'place' | 'landmark'
+  lat: number
+  lon: number
+  precision: 'country' | 'region' | 'city' | 'site' | null
+  source: 'ai' | 'manual' | null
+  videos: number
+}
+/** Places without a pin (admins only): not on Earth, too vague, or not looked up yet. */
+export interface OffMapPlace {
+  id: number
+  slug: string
+  name: string
+  kind: 'place' | 'landmark'
+  videos: number
+  checked: boolean
+}
+export interface MapPlaces {
+  places: MapPlace[]
+  off_map?: OffMapPlace[]
+}
+export interface PlaceVideo {
+  id: string
+  title: string
+  duration_s: number | null
+  thumbnail_url: string | null
+  series_name: string | null
+  episode: number | null
+  t_s: number | null  // first moment the place comes up
+}
+export interface PlaceVideos {
+  id: number
+  slug: string
+  name: string
+  kind: 'place' | 'landmark'
+  videos: PlaceVideo[]
+}
+
 /** One admin action from the audit log. */
 export interface RefusedPassage {
   id: number
@@ -277,6 +319,11 @@ export const api = {
   closeFix: (id: number) => request<void>('DELETE', `/api/admin/fixes/${id}`),
   suggestFix: (videoId: string, part: FixPart, lang: string, t_s: number | null, note: string) =>
     request<{ ok: boolean }>('POST', `/api/videos/${videoId}/fixes`, { part, lang, t_s, note }),
+  mapPlaces: () => request<MapPlaces>('GET', '/api/map/places'),
+  placeVideos: (tagId: number) => request<PlaceVideos>('GET', `/api/map/places/${tagId}`),
+  movePlace: (tagId: number, lat: number, lon: number) =>
+    request<void>('PUT', `/api/map/places/${tagId}/location`, { lat, lon }),
+  removePlace: (tagId: number) => request<void>('DELETE', `/api/map/places/${tagId}/location`),
   allTags: () => request<TagCount[]>('GET', '/api/tags?limit=5000'),
   tagDuplicates: () => request<TagDuplicate[]>('GET', '/api/admin/tags/duplicates'),
   mergeTag: (tagId: number, intoTagId: number) =>

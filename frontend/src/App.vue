@@ -23,6 +23,7 @@ const nav = [
   { title: 'Topics', to: '/topics', icon: 'mdi-shape-outline' },
   { title: 'Connections', to: '/connections', icon: 'mdi-graph-outline' },
   { title: 'Timeline', to: '/timeline', icon: 'mdi-timeline-clock-outline' },
+  { title: 'Map', to: '/map', icon: 'mdi-earth' },
   { title: 'Music', to: '/music', icon: 'mdi-music-note-outline' },
   ...(user.isAdmin ? [{ title: 'Processing', to: '/status', icon: 'mdi-progress-clock' }] : []),
 ]
@@ -36,6 +37,7 @@ const activeTab = computed(() => {
   if (p.startsWith('/music')) return '/music'
   if (p.startsWith('/topics')) return '/topics'
   if (p.startsWith('/timeline')) return '/timeline'
+  if (p.startsWith('/map')) return '/map'
   if (p === '/' || p.startsWith('/videos')) return '/'
   return null
 })

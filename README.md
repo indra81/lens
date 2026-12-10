@@ -414,6 +414,21 @@ to the end (its last 8%, or for videos of 10 minutes and more its last 30 second
 started video continues where they left off ("Start from the beginning" goes back); a watched one
 starts at the beginning and offers **Mark as not watched**. Each member only sees their own.
 
+### Map
+
+The **Map** tab shows the place and landmark topics on a world map (Leaflet, with OpenStreetMap's
+map images; their policy asks for the credit line in the corner). Bigger pins have more videos,
+nearby pins group into a numbered circle (the number of videos) until city level. Clicking a pin
+lists its videos, each opening at the first moment the place comes up; `?place=<slug>` links
+straight to a place.
+
+Coordinates come from Gemini, which looks the names up once with a few video titles each (so
+"Georgia" lands in the right country): `make geocode` for the first run (about $0.08 for ~500
+places), after that the worker looks up new places every half hour. Planets, mythical places and
+the like get no pin. Admins can, in the panel of a place, **Move pin** (then click on the map) or
+**Take off map**; the list **Not on the map** below the map shows the places without a pin, to
+place by hand. A hand-placed pin is never overwritten (`make geocode ARGS=--again` redoes the rest).
+
 ### Search log
 
 Every search from the search bar is logged in `search_log`: who, the words, and how many

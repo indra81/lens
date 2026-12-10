@@ -36,6 +36,9 @@ reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all: eve
 retag: ## Summary and tags again for every analysed video, from stored data (no downloads; ~$0.004 each)
 	@docker compose exec api python -m app.cli retag
 
+geocode: ## Map coordinates for place and landmark topics not looked up yet [ARGS=--again: all again]
+	@docker compose exec api python -m app.cli geocode $(ARGS)
+
 dynasty-tags: ## List existing tags that are dynasties [ARGS=--apply to re-file them]
 	@docker compose exec api python -m app.cli dynasty-tags $(ARGS)
 

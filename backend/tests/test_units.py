@@ -639,3 +639,13 @@ def test_high_contrast():
     out = high_contrast(img)
     assert out.mode == "L" and out.size == (200, 100)
     assert out.getpixel((21, 21)) - out.getpixel((80, 80)) > 120 - 60  # the gap grew
+
+
+def test_valid_location():
+    from worker.geocode import valid_location
+    assert valid_location({"on_earth": True, "lat": 48.86, "lon": 2.35, "precision": "city"}) == (48.86, 2.35, "city")
+    assert valid_location({"on_earth": True, "lat": 30, "lon": 31, "precision": "planet"}) == (30, 31, None)
+    assert valid_location({"on_earth": False, "lat": 1, "lon": 2}) is None       # Jupiter
+    assert valid_location({"on_earth": True}) is None                            # no numbers
+    assert valid_location({"on_earth": True, "lat": 0, "lon": 0}) is None        # a placeholder
+    assert valid_location({"on_earth": True, "lat": 95, "lon": 10}) is None

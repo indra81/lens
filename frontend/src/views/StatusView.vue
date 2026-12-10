@@ -153,6 +153,8 @@ const ACTIONS: Record<string, string> = {
   'tag.distinct': 'Marked topics as different',
   'video.reprocess': 'Reprocessed a video',
   'video.refresh': 'Refreshed a video',
+  'place.move': 'Placed a map pin',
+  'place.remove': 'Took a place off the map',
   'translation.delete': 'Dropped a translation',
   'translation.edit': 'Corrected a translated line',
   'dub.delete': 'Dropped a dub',

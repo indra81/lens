@@ -18,6 +18,7 @@ from app import drive, mailer
 from app.db import engine
 from app.sync import sync_drive
 from worker import dub, queue
+from worker.geocode import geocode
 from worker.gemini import GeminiOutOfCredits
 from worker.pipeline import process_video, refresh_video, retag_video
 
@@ -37,6 +38,8 @@ ONLINE_CHECK_HOSTS = ("www.googleapis.com", "generativelanguage.googleapis.com")
 
 _stopping = False
 _last_sync = 0.0
+_last_geocode = 0.0
+GEOCODE_EVERY_S = 1800
 
 
 def _maybe_sync_drive() -> None:
@@ -54,6 +57,19 @@ def _maybe_sync_drive() -> None:
         )
     except Exception as exc:  # noqa: BLE001 — a failed sync must not stop video processing
         log.error("drive sync failed: %s", exc)
+
+
+def _maybe_geocode() -> None:
+    """Every half hour: map coordinates for place and landmark topics new videos brought in
+    (one small Gemini call, only when there are any)."""
+    global _last_geocode
+    if time.time() - _last_geocode < GEOCODE_EVERY_S:
+        return
+    _last_geocode = time.time()
+    try:
+        geocode()
+    except Exception as exc:  # noqa: BLE001 — the map can wait; video processing must not
+        log.error("geocode failed: %s", exc)
 
 
 def online(hosts=ONLINE_CHECK_HOSTS, timeout: float = 5) -> bool:
@@ -141,6 +157,7 @@ def main() -> None:
             if _stopping:
                 break
             _maybe_sync_drive()
+            _maybe_geocode()
             # A dub a member asked for goes before the analysis queue (a few minutes, no Gemini).
             if dub_job := dub.claim():
                 log.info("dub: video %s into %s", dub_job["video_id"], dub_job["lang"])

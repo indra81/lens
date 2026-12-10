@@ -39,6 +39,11 @@ class TagIn(BaseModel):
     t_s: float | None = Field(default=None, ge=0)
 
 
+class TagLocation(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class TagMerge(BaseModel):
     into_tag_id: int
 

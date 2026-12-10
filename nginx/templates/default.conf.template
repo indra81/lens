@@ -44,7 +44,7 @@ server {
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     # Scripts only from this site; styles may be inline (Vuetify writes its theme as a <style>);
     # the only other host is Keycloak, for sign-in and token refresh.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://${AUTH_DOMAIN}; frame-src https://${AUTH_DOMAIN}; frame-ancestors 'none'; form-action 'self' https://${AUTH_DOMAIN}; base-uri 'self'; object-src 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://${AUTH_DOMAIN}; frame-src https://${AUTH_DOMAIN}; frame-ancestors 'none'; form-action 'self' https://${AUTH_DOMAIN}; base-uri 'self'; object-src 'none'" always;
 
     client_max_body_size 1m;
 

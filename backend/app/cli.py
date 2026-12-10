@@ -11,6 +11,10 @@
     # Existing tags that name a dynasty, royal house or ruling family: lists them (one Gemini
     # call over the tag names); --apply then files exactly that list under the kind "dynasty".
     docker compose exec api python -m app.cli dynasty-tags [--apply]
+
+    # Map coordinates for place and landmark topics not looked up yet (the worker also does this
+    # every half hour); --again: all of them again, except pins an admin placed by hand.
+    docker compose exec api python -m app.cli geocode [--again]
 """
 
 import argparse
@@ -200,6 +204,8 @@ def main() -> None:
     sub.add_parser("retag", help="Summary and tags again for every analysed video, from stored data")
     dy = sub.add_parser("dynasty-tags", help="Find existing tags that are dynasties (--apply to re-file them)")
     dy.add_argument("--apply", action="store_true")
+    g = sub.add_parser("geocode", help="Map coordinates for place and landmark topics")
+    g.add_argument("--again", action="store_true", help="look up every place again (not hand-placed ones)")
     r = sub.add_parser("reprocess", help="Queue videos for the AI analysis")
     r.add_argument("--all", action="store_true", help="also videos that were analysed already")
     r.add_argument("--with-music", action="store_true",
@@ -211,6 +217,13 @@ def main() -> None:
         return retag()
     if args.command == "dynasty-tags":
         return dynasty_tags(args.apply)
+    if args.command == "geocode":
+        from worker.geocode import geocode  # the worker's Gemini client; same image
+
+        r = geocode(args.again)
+        print(f"{r['looked_up']} looked up: {r['placed']} on the map, {r['not_on_map']} not on Earth or too vague"
+              f"  [{r['usage']}]")
+        return
     if args.command == "status":
         status()
         return
