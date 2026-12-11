@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -22,6 +22,11 @@ class IngestIn(BaseModel):
     # The Drive sub folder the video was uploaded to, if it belongs to a series.
     series_name: str | None = Field(default=None, min_length=1, max_length=300)
     series_folder_id: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class UploadedOn(BaseModel):
+    """When the video was first published; null clears it (lists then use the Drive date)."""
+    uploaded_on: date | None = None
 
 
 class FrameIn(BaseModel):

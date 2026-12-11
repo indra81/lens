@@ -151,6 +151,8 @@ const ACTIONS: Record<string, string> = {
   'tag.remove': 'Removed a topic',
   'tag.merge': 'Merged topics',
   'frame.add': 'Added a screenshot',
+  'video.date': 'Set an upload date',
+  'video.elements': 'Scanned for visible elements',
   'frame.remove': 'Removed a screenshot',
   'music.rename': 'Renamed song',
   'tag.distinct': 'Marked topics as different',

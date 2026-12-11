@@ -464,6 +464,33 @@ still finds the moment, shown as **Shown** in the results.
   make elements                           # then the rest; the command prints frames and cost
   ```
 
+  One video at a time: **Scan for visible elements** on its page (admins; shown while it has
+  older screenshots), or `make elements ARGS="--video <id>"`.
+
+### Upload dates
+
+`posted_at` is when a video's file reached Google Drive; **`uploaded_on`** is when it was first
+published on the channel, where known. Lists (videos, search, music, map) sort by the upload date
+and fall back to the Drive date; the video page and the video cards show it.
+
+- **Import** from the channel's list of uploads (the Word document: a date, `Text: <title>`,
+  `File name: <file>` per upload; for republished videos `Originally Published: January 21, 2020`).
+  Titles are compared loosely (punctuation, `_` for `:`, Telegram links, "AHK app" = "Alien
+  Human Kind appendix"), but numbers must agree (part 2 never matches part 3) and a language or
+  clip variant ("SPANISH", "trailer") is another video. A video listed more than once gets its
+  earliest date. Titles several videos share ("Have a great weekend") are reported, not guessed.
+
+  ```bash
+  make import-dates FILE="dates.docx"                 # report only: matches, near matches, skipped
+  make import-dates FILE="dates.docx" ARGS=--apply    # store them
+  ```
+
+  Copy the file to the server first (`scp`), and run it again whenever the list grows: it
+  changes only what differs.
+- **By hand** (admins): the pencil next to "Uploaded …" under the title, or **Add upload date**.
+  A date set by hand is never changed by an import; **Clear** removes it.
+
+
 ### Music names
 
 The Music page groups plays of a song by title and artist (capitals don't matter), so two

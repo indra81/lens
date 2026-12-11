@@ -1174,7 +1174,7 @@ def summarize_and_tag(ctx: Context) -> None:
         if left_out:
             log.info("dynasties the video doesn't name, left out: %s", left_out)
         db.execute(text("DELETE FROM video_dates WHERE video_id = :id"), {"id": ctx.id})
-        posted = ctx.video.get("posted_at")
+        posted = ctx.video.get("uploaded_on") or ctx.video.get("posted_at")  # "last year" is relative to this
         dates = clean_dates(result.get("dates", []), source, posted.year if posted else None)
         if dates:
             db.execute(

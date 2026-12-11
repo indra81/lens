@@ -16,6 +16,8 @@ export interface VideoSummary {
   title: string
   duration_s: number | null
   posted_at: string | null
+  /** When it was first published on the channel (YYYY-MM-DD), where known. */
+  uploaded_on?: string | null
   summary: string | null
   thumbnail_url: string | null
   tags: Tag[]
@@ -79,6 +81,9 @@ export interface Track {
 export interface Note { id: number; t_s: number | null; body: string; author_sub: string; author_name: string; created_at: string }
 
 export interface VideoDetail extends VideoSummary {
+  uploaded_on_source: 'import' | 'manual' | null
+  /** Screenshots not yet scanned for visible elements (videos analysed before that existed). */
+  elements_missing: number
   description: string | null
   status: string
   transcript: Segment[]
@@ -348,6 +353,10 @@ export const api = {
   tags: (q?: string) => request<(Tag & { video_count: number })[]>('GET', `/api/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   addTag: (videoId: string, name: string, t_s?: number) => request<Tag>('POST', `/api/videos/${videoId}/tags`, { name, t_s }),
   removeTag: (videoId: string, tagId: number) => request<void>('DELETE', `/api/videos/${videoId}/tags/${tagId}`),
+  setUploadedOn: (videoId: string, uploaded_on: string | null) =>
+    request<{ uploaded_on: string | null }>('PUT', `/api/admin/videos/${videoId}/uploaded-on`, { uploaded_on }),
+  scanElements: (videoId: string) =>
+    request<{ queued: boolean; frames: number }>('POST', `/api/admin/videos/${videoId}/elements`),
   addFrame: (videoId: string, t_s: number, note: string | null, image: string) =>
     request<{ id: number; screenshot_url: string }>('POST', `/api/videos/${videoId}/frames`, { t_s, note, image }),
   removeFrame: (videoId: string, frameId: number) => request<void>('DELETE', `/api/videos/${videoId}/frames/${frameId}`),
@@ -434,4 +443,10 @@ export function formatTime(s: number | null | undefined): string {
   const m = Math.floor((total % 3600) / 60)
   const sec = String(total % 60).padStart(2, '0')
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+}
+
+/** "28 Jan 2022" for a YYYY-MM-DD date (no time zone shift). */
+export function formatDay(d: string): string {
+  const [y, m, day] = d.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }

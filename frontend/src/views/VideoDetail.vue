@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
+import { api, formatDay, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
 import { currentUser } from '../auth'
 import { clearProgress, loadProgress, progressOf, saveProgress } from '../progress'
 
@@ -253,6 +253,35 @@ async function refreshVideo() {
   try {
     const r = await api.refresh(props.id)
     refreshNote.value = r.queued ? 'refresh queued; new lines appear when it is done' : 'a refresh is already waiting'
+  } catch (e) {
+    refreshNote.value = String(e)
+  }
+}
+
+// Admin: when the video was first published (an import of upload dates never changes one set here).
+const dateEdit = ref<string | null>(null)   // YYYY-MM-DD in the dialog; null: closed
+const dateSaving = ref(false)
+async function saveDate(value: string | null) {
+  if (!video.value) return
+  dateSaving.value = true
+  try {
+    await api.setUploadedOn(props.id, value || null)
+    video.value = await api.video(props.id)
+    dateEdit.value = null
+  } catch (e) {
+    error.value = String(e)
+  } finally {
+    dateSaving.value = false
+  }
+}
+
+// Admin: scan this video's older screenshots for visible elements (job "elements").
+async function scanElements() {
+  try {
+    const r = await api.scanElements(props.id)
+    refreshNote.value = r.queued
+      ? `scan of ${r.frames} screenshots queued; searchable in a few minutes`
+      : 'a scan is already waiting'
   } catch (e) {
     refreshNote.value = String(e)
   }
@@ -761,6 +790,39 @@ onUnmounted(() => {
           @click="editLine('title', '', video.title ?? '', shown.title ?? video.title ?? '')"
         />
       </h1>
+      <div v-if="video.uploaded_on || me.isAdmin" class="text-body-2 text-medium-emphasis d-flex align-center ga-1 mb-1">
+        <template v-if="video.uploaded_on">
+          <v-icon icon="mdi-calendar-blank-outline" size="small" />
+          <span :title="video.uploaded_on_source === 'manual' ? 'Set by an admin' : 'From the channel\'s list of upload dates'">
+            Uploaded {{ formatDay(video.uploaded_on) }}
+          </span>
+        </template>
+        <v-btn
+          v-if="me.isAdmin"
+          :icon="video.uploaded_on ? 'mdi-pencil-outline' : undefined"
+          :prepend-icon="video.uploaded_on ? undefined : 'mdi-calendar-plus'"
+          :text="video.uploaded_on ? undefined : 'Add upload date'"
+          size="x-small"
+          variant="text"
+          density="comfortable"
+          title="When the video was first published"
+          @click="dateEdit = video.uploaded_on ?? ''"
+        />
+      </div>
+      <v-dialog :model-value="dateEdit !== null" max-width="360" @update:model-value="(v) => !v && (dateEdit = null)">
+        <v-card v-if="dateEdit !== null" title="Upload date">
+          <v-card-text>
+            <p class="text-body-2 text-medium-emphasis mb-3">When this video was first published. Lists sort by it.</p>
+            <v-text-field v-model="dateEdit" type="date" label="Date" :max="new Date().toISOString().slice(0, 10)" autofocus />
+          </v-card-text>
+          <v-card-actions>
+            <v-btn v-if="video.uploaded_on" variant="text" color="error" :loading="dateSaving" @click="saveDate(null)">Clear</v-btn>
+            <v-spacer />
+            <v-btn variant="text" @click="dateEdit = null">Cancel</v-btn>
+            <v-btn color="primary" variant="flat" :loading="dateSaving" :disabled="!dateEdit" @click="saveDate(dateEdit)">Save</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
       <v-chip v-if="video.status !== 'ready'" color="warning" variant="tonal" prepend-icon="mdi-progress-clock" class="mb-2">
         Analysis: {{ video.status }}
       </v-chip>
@@ -960,6 +1022,17 @@ onUnmounted(() => {
           @click="reprocessVideo"
         >
           Reprocess from scratch
+        </v-btn>
+        <v-btn
+          v-if="video.status === 'ready' && video.elements_missing > 0"
+          size="small"
+          variant="tonal"
+          prepend-icon="mdi-image-search-outline"
+          class="admin-btn"
+          :title="`List what is visible in this video's ${video.elements_missing} older screenshots, so search finds it (about $${(video.elements_missing * 0.00025).toFixed(3)})`"
+          @click="scanElements"
+        >
+          Scan for visible elements
         </v-btn>
         <span v-if="refreshNote" class="text-caption text-medium-emphasis">{{ refreshNote }}</span>
       </div>

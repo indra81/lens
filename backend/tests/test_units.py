@@ -665,3 +665,25 @@ def test_clean_elements():
     assert clean_elements("not a list") is None and clean_elements([]) is None
     chunk = build_chunks([], [(1.0, None, "A hall", "owl statue")], None)[0]
     assert chunk["text"] == "A hall Visible: owl statue."
+
+
+def test_upload_dates_parse_and_match():
+    from datetime import date
+
+    from app.upload_dates import match, parse_lines
+
+    entries = parse_lines([
+        "01/28/2022", "Text: The NEST: part 1-A", "File name: The NEST_ part 1-A.mp4", "-----",
+        "02/02/2022", "Text: SODOM part 3 (https://t.me/c/1/2)", "-----",
+        "Originally Published: January 21, 2020", "Text: JUPITER beyond the Veil SPANISH", "-----",
+        "03/03/2022", "Text: Have a great weekend!", "-----",
+        "04/04/2023", "Text: AHK app 62 TWINS part 1", "-----",
+        "05/05/2023", "Text: The NEST: part 1-A", "-----",
+    ])
+    assert entries[2].uploaded_on == date(2020, 1, 21)
+    videos = [("a", "The NEST part 1A"), ("b", "SODOM part 2"), ("c", "JUPITER beyond the Veil"),
+              ("d", "Have a great weekend"), ("e", "Have a great weekend!"),
+              ("f", "Alien Human Kind appendix 62 - TWINS part 1")]
+    got = [(m.how.split()[0], m.video_ids) for m in match(entries, videos)]
+    assert got == [("near", ["a"]), ("none", []), ("none", []), ("ambiguous", ["d", "e"]),
+                   ("exact", ["f"]), ("later", [])]

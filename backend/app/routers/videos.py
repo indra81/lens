@@ -60,14 +60,14 @@ def list_videos(
         params["q"] = q
 
     sql = f"""
-        SELECT v.id, v.title, v.duration_s, v.posted_at, v.summary, v.thumbnail_path,
+        SELECT v.id, v.title, v.duration_s, v.posted_at, v.uploaded_on, v.summary, v.thumbnail_path,
                v.series_id, s.name AS series_name, v.episode,
                {TAGS_JSON} AS tags,
                count(*) OVER () AS total
         FROM videos v
         LEFT JOIN series s ON s.id = v.series_id
         WHERE {" AND ".join(where)}
-        ORDER BY v.posted_at DESC NULLS LAST, v.created_at DESC
+        ORDER BY coalesce(v.uploaded_on, v.posted_at) DESC NULLS LAST, v.created_at DESC
         LIMIT :limit OFFSET :offset
     """
     rows = db.execute(text(sql), params).mappings().all()
@@ -86,7 +86,7 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), user: User = Dep
     video = db.execute(
         text(
             """
-            SELECT id, title, description, duration_s, width, height, posted_at, status,
+            SELECT id, title, description, duration_s, width, height, posted_at, uploaded_on, uploaded_on_source, status,
                    summary, thumbnail_path, telegram_channel, telegram_message_id, drive_file_id,
                    series_id, episode, analysis_version
             FROM videos WHERE id = :id AND removed_at IS NULL
@@ -139,7 +139,7 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), user: User = Dep
     for r in db.execute(
         text(
             "SELECT id, t_s, has_text, ocr_text, description, screenshot_path, subject, subject_kind,"
-            " elements, source, note, added_by, added_by_name, added_at, elements_at IS NOT NULL AS described"
+            " elements, source, note, added_by, added_by_name, added_at, elements_at"
             " FROM frames WHERE video_id = :id ORDER BY t_s"
         ),
         p,
@@ -147,9 +147,12 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), user: User = Dep
         frame = dict(r)
         frame["screenshot_url"] = _media_url(frame.pop("screenshot_path"))
         added_by = frame.pop("added_by")
+        frame["described"] = frame["elements_at"] is not None
         frame["can_remove"] = frame["source"] == "member" and (added_by == user.sub or user.has("admin"))
         frames.append(frame)
     result["frames"] = frames
+    # Screenshots from before frames listed their visible elements (admins can have them scanned).
+    result["elements_missing"] = sum(1 for f in frames if f["source"] == "ai" and f["elements_at"] is None)
     result["music"] = []
     for r in db.execute(
         text(

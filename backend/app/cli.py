@@ -146,7 +146,7 @@ def elements(limit: int | None, video_ids: list[str]) -> None:
     if video_ids:
         sql += " AND v.id::text = ANY(:ids)"
         params["ids"] = video_ids
-    sql += " ORDER BY v.posted_at DESC NULLS LAST"
+    sql += " ORDER BY coalesce(v.uploaded_on, v.posted_at) DESC NULLS LAST"
     if limit:
         sql += " LIMIT :limit"
         params["limit"] = limit
@@ -157,6 +157,50 @@ def elements(limit: int | None, video_ids: list[str]) -> None:
         queued = sum(bool(enqueue(db, i, kind="elements")) for i in ids)
     print(f"{queued} of {len(ids)} videos queued for visible elements ({frames} frames,"
           f" about ${frames * 0.00025:.2f} with Gemini flash-lite; after new videos in the queue)")
+
+
+def import_dates(data: bytes, apply: bool) -> None:
+    """Upload dates from the channel's list (a .docx, read from stdin): prints what matches and
+    what not; with --apply stores the matches (never over a date an admin set by hand)."""
+    from app.upload_dates import match, parse_docx
+
+    entries = parse_docx(data)
+    with engine.connect() as db:
+        rows = db.execute(text(
+            "SELECT id::text, title, uploaded_on, uploaded_on_source FROM videos"
+            " WHERE removed_at IS NULL AND duplicate_of IS NULL")).all()
+    current = {r.id: r for r in rows}
+    results = match(entries, [(r.id, r.title or "") for r in rows])
+    groups: dict[str, list] = {"exact": [], "near": [], "ambiguous": [], "none": [], "later": []}
+    for m in results:
+        groups[m.how.split()[0]].append(m)
+    changes = []
+    for m in groups["exact"] + groups["near"]:
+        v = current[m.video_ids[0]]
+        if v.uploaded_on_source == "manual" or v.uploaded_on == m.entry.uploaded_on:
+            continue
+        changes.append((v.id, m.entry.uploaded_on, v.title))
+    show = lambda m: m.entry.title or m.entry.file  # noqa: E731
+    print(f"{len(entries)} uploads in the list")
+    print(f"  {len(groups['exact'])} same title, {len(groups['near'])} nearly the same title")
+    for m in groups["near"]:
+        print(f"    {m.entry.uploaded_on}  {show(m)!r}  ->  {current[m.video_ids[0]].title!r}  ({m.how})")
+    print(f"  {len(groups['ambiguous'])} titles that several videos have (set these on the video page):")
+    for m in groups["ambiguous"]:
+        print(f"    {m.entry.uploaded_on}  {show(m)!r}  ({len(m.video_ids)} videos)")
+    print(f"  {len(groups['later'])} later uploads of a video already matched (the earliest date is used)")
+    print(f"  {len(groups['none'])} not in the library:")
+    for m in groups["none"]:
+        print(f"    {m.entry.uploaded_on}  {show(m)!r}" + (f"  (closest: {m.best!r})" if m.best else ""))
+    print(f"{len(changes)} videos get a new upload date" + ("" if apply else " (nothing changed: add --apply)"))
+    if apply and changes:
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE videos SET uploaded_on = :d, uploaded_on_source = 'import'"
+                     " WHERE id = CAST(:id AS uuid) AND uploaded_on_source IS DISTINCT FROM 'manual'"),
+                [{"id": vid, "d": d} for vid, d, _ in changes],
+            )
+        print("stored")
 
 
 DYNASTY_PROMPT = """Below is a list of tags from a video library, one per line as "id: name".
@@ -236,6 +280,8 @@ def main() -> None:
     el = sub.add_parser("elements", help="List the visible elements in frames of already analysed videos")
     el.add_argument("--limit", type=int, help="only this many videos (newest first)")
     el.add_argument("--video", action="append", default=[], help="only this video id (repeatable)")
+    imp = sub.add_parser("import-dates", help="Upload dates from the channel's list (.docx on stdin)")
+    imp.add_argument("--apply", action="store_true", help="store them (without: only the report)")
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
     args = parser.parse_args()
@@ -255,6 +301,11 @@ def main() -> None:
         return
     if args.command == "reprocess":
         reprocess(args.all, args.with_music)
+        return
+    if args.command == "import-dates":
+        if sys.stdin.isatty():
+            sys.exit("Give the .docx on stdin: make import-dates FILE=dates.docx")
+        import_dates(sys.stdin.buffer.read(), args.apply)
         return
     if args.command == "elements":
         elements(args.limit, args.video)

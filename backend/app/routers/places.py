@@ -65,7 +65,7 @@ def place_videos(tag_id: int, db: Connection = Depends(get_db), _: User = Depend
             LEFT JOIN series s ON s.id = v.series_id
             WHERE vt.tag_id = :id
             GROUP BY v.id, s.name
-            ORDER BY v.posted_at DESC NULLS LAST, v.created_at DESC
+            ORDER BY coalesce(v.uploaded_on, v.posted_at) DESC NULLS LAST, v.created_at DESC
             LIMIT 200
             """
         ),

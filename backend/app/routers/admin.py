@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 from app import audit
 from app.auth import User, require
 from app.db import get_db
-from app.schemas import SegmentEdit, SongRename, SummaryEdit, TagMerge, TagPair
+from app.schemas import SegmentEdit, SongRename, SummaryEdit, TagMerge, TagPair, UploadedOn
 from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, request_refresh, song_key
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -76,6 +76,41 @@ def refresh(video_id: UUID, db: Connection = Depends(get_db), user: User = Depen
     if queued:
         audit.record(db, user, "video.refresh", f"\"{video.title}\"", video_id=video_id)
     return {"queued": queued}
+
+
+@router.put("/videos/{video_id}/uploaded-on")
+def set_uploaded_on(video_id: UUID, body: UploadedOn, db: Connection = Depends(get_db),
+                    user: User = Depends(require("admin"))):
+    """Sets (or clears) when the video was first published. Set by hand, an import of upload
+    dates never changes it."""
+    v = db.execute(text("SELECT title, uploaded_on FROM videos WHERE id = :id AND removed_at IS NULL"),
+                   {"id": video_id}).first()
+    if not v:
+        raise HTTPException(404, "Video not found")
+    db.execute(
+        text("UPDATE videos SET uploaded_on = :d, uploaded_on_source = CASE WHEN :d IS NULL THEN NULL"
+             " ELSE 'manual' END, updated_at = now() WHERE id = :id"),
+        {"d": body.uploaded_on, "id": video_id},
+    )
+    audit.record(db, user, "video.date", f"\"{v.title}\": {v.uploaded_on or 'none'} to {body.uploaded_on or 'none'}",
+                 video_id=video_id)
+    return {"uploaded_on": body.uploaded_on}
+
+
+@router.post("/videos/{video_id}/elements")
+def scan_elements(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Queues the visible-elements scan for one video analysed before frames listed them."""
+    v = db.execute(text("SELECT title FROM videos WHERE id = :id AND removed_at IS NULL"), {"id": video_id}).first()
+    if not v:
+        raise HTTPException(404, "Video not found")
+    frames = db.execute(text("SELECT count(*) FROM frames WHERE video_id = :id AND source = 'ai'"
+                             " AND elements_at IS NULL"), {"id": video_id}).scalar()
+    if not frames:
+        raise HTTPException(409, "This video's screenshots have been scanned already")
+    queued = enqueue(db, video_id, kind="elements")
+    if queued:
+        audit.record(db, user, "video.elements", f"\"{v.title}\" ({frames} screenshots)", video_id=video_id)
+    return {"queued": queued, "frames": frames}
 
 
 @router.post("/tags/{tag_id}/merge")

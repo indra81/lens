@@ -87,7 +87,7 @@ def _videos(db: Connection, q: str, limit: int = 60) -> list[dict]:
         text(
             f"""
             WITH query AS (SELECT websearch_to_tsquery('english', :q) AS tsq)
-            SELECT v.id AS video_id, v.title, v.duration_s, v.thumbnail_path, v.posted_at,
+            SELECT v.id AS video_id, v.title, v.duration_s, v.thumbnail_path, v.posted_at, v.uploaded_on,
                    s.name AS series_name,
                    CASE WHEN v.summary IS NOT NULL AND v.tsv @@ query.tsq
                         THEN ts_headline('english', v.summary, query.tsq, {HEADLINE}) END AS snippet,
@@ -98,7 +98,7 @@ def _videos(db: Connection, q: str, limit: int = 60) -> list[dict]:
             LEFT JOIN series s ON s.id = v.series_id
             WHERE {VISIBLE}
               AND (v.title ILIKE :like OR v.tsv @@ query.tsq OR :q <% v.title)
-            ORDER BY rank DESC, v.posted_at DESC NULLS LAST
+            ORDER BY rank DESC, coalesce(v.uploaded_on, v.posted_at) DESC NULLS LAST
             LIMIT :limit
             """
         ),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, formatTime, type VideoSummary } from '../api'
+import { api, formatDay, formatTime, type VideoSummary } from '../api'
 import ThumbCard from '../components/ThumbCard.vue'
 
 const route = useRoute()
@@ -89,6 +89,7 @@ onMounted(() => load())
         :overline="v.series_name ? `${v.series_name}${v.episode ? ` · Ep ${v.episode}` : ''}` : null"
         :badge="v.duration_s ? formatTime(v.duration_s) : null"
       >
+        <div v-if="v.uploaded_on" class="text-caption text-medium-emphasis">{{ formatDay(v.uploaded_on) }}</div>
         <div v-if="v.tags.length" class="d-flex flex-wrap ga-1 mt-2">
           <v-chip v-for="t in v.tags.slice(0, 4)" :key="t.id" size="x-small" variant="tonal">{{ t.name }}</v-chip>
         </div>

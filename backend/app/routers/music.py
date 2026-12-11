@@ -25,7 +25,8 @@ def music(db: Connection = Depends(get_db), _: User = Depends(require("member"))
             WITH plays AS (
                 SELECT lower(trim(m.title)) AS t_key, lower(trim(coalesce(m.artist, ''))) AS a_key,
                        m.title, m.artist, m.album, m.cover_path, m.musicbrainz_release_group, m.source,
-                       m.start_s, v.id AS video_id, v.title AS video_title, v.thumbnail_path, v.posted_at
+                       m.start_s, v.id AS video_id, v.title AS video_title, v.thumbnail_path,
+                       coalesce(v.uploaded_on, v.posted_at) AS posted_at
                 FROM music_tracks m
                 JOIN videos v ON v.id = m.video_id
                 WHERE m.title IS NOT NULL AND trim(m.title) <> ''
