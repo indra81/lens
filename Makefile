@@ -36,8 +36,8 @@ reprocess: ## Queue videos that haven't had the AI analysis yet [ARGS=--all: eve
 retag: ## Summary and tags again for every analysed video, from stored data (no downloads; ~$0.004 each)
 	@docker compose exec api python -m app.cli retag
 
-import-dates: ## Upload dates from the channel's list: FILE=dates.docx [ARGS=--apply to store]
-	@test -f "$(FILE)" || { echo 'Usage: make import-dates FILE=<list>.docx [ARGS=--apply]'; exit 1; }
+import-dates: ## Upload dates from the channel's list: FILE=dates.txt (or .docx) [ARGS=--apply to store]
+	@test -f "$(FILE)" || { echo 'Usage: make import-dates FILE=<list>.txt [ARGS=--apply]'; exit 1; }
 	@docker compose exec -T api python -m app.cli import-dates $(ARGS) < "$(FILE)"
 
 related-words: ## Search words for topics not done yet ("spaceships" finds UFO) [ARGS=--again: all]

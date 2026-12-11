@@ -1,6 +1,8 @@
 """Matching a list of channel upload dates (date, title, file name) to the library's videos.
 
-The list is the Word document kept for the channel: for each upload a date line (MM/DD/YYYY;
+Two layouts of the channel's list are read. Text (.txt): per upload a few lines with its title
+(also as "[title](https://t.me/...)", for a republished video "Originally Published: January 24,
+2020"), ending in "MM/DD/YYYY <file name>". Word (.docx): per upload a date line (MM/DD/YYYY;
 for republished videos "Originally Published: January 21, 2020"),
 "Text: <title>", "File name: <file>" and a "-----" line. Titles in the library differ a little
 (":" saved as "_" or "：", Telegram links added, abbreviations), so both sides are normalised; a
@@ -30,6 +32,11 @@ class Entry:
     uploaded_on: date
     title: str = ""
     file: str = ""
+    other_names: list[str] = field(default_factory=list)   # more title lines of the entry
+    original: bool = False   # the date is a stated first publication ("Published Jun 19, 2020")
+
+    def names(self) -> list[str]:
+        return [self.title, *self.other_names, self.file]
 
 
 @dataclass
@@ -38,6 +45,49 @@ class Match:
     video_ids: list[str] = field(default_factory=list)
     how: str = "none"          # exact | near 0.91 | ambiguous | none
     best: str = ""             # closest title, for the report when nothing matched
+
+
+def parse(data: bytes) -> list[Entry]:
+    """Either layout: a .docx (a zip file) or text."""
+    return parse_docx(data) if data[:2] == b"PK" else parse_text(data.decode("utf-8-sig", errors="replace"))
+
+
+ANCHOR = re.compile(r"^(\d{1,2}/\d{1,2}/\d{4})\s+(.+)$")
+NOISE = re.compile(r"^(downloaded with|via\W|subscribe\b|@\w+$)", re.I)   # captions bots add
+LINK = re.compile(r"^\[(.+)\]\((https?://[^)]*)\)$")
+
+
+def parse_text(text_: str) -> list[Entry]:
+    """The text layout: every line "MM/DD/YYYY <file name>" ends an upload; the lines before it
+    (since the previous one) hold its title, and maybe its original publication date."""
+    entries: list[Entry] = []
+    block: list[str] = []
+    for line in (raw.strip().strip("*").strip() for raw in text_.splitlines()):   # "**bold**"
+        if not line:
+            continue
+        anchor = ANCHOR.match(line)
+        when = anchor and parse_date(anchor.group(1))
+        if not when:
+            block.append(line)
+            continue
+        original = False
+        linked: list[str] = []
+        plain: list[str] = []
+        for b in block:
+            if b.lower().startswith(("originally published", "published ")):
+                if orig := parse_date(b):
+                    when, original = min(when, orig), True   # republished: when it first came out
+            elif link := LINK.match(b):
+                linked.append(link.group(1))
+            elif not parse_date(b) and not NOISE.match(b):
+                plain.append(b)
+        # The linked title, then the block's first line (the title; a description may follow),
+        # then the lines nearest the date line.
+        short = [b for b in plain if len(b) <= 160]
+        names = list(dict.fromkeys([*reversed(linked), *short[:1], *reversed(short[1:])][:5]))
+        entries.append(Entry(when, names[0] if names else "", anchor.group(2).strip(), names[1:], original))
+        block = []
+    return entries
 
 
 def parse_docx(data: bytes) -> list[Entry]:
@@ -53,7 +103,7 @@ DATE_FORMATS = ["%m/%d/%Y", "%B %d, %Y", "%B %d,%Y", "%b %d, %Y", "%b %d,%Y", "%
 def parse_date(line: str) -> date | None:
     """"01/28/2022", "Nov 13, 2019", "26 december 2023", and for republished videos
     "Originally Published: January 21, 2020" or "Published on Mar 19, 2020"."""
-    line = re.sub(r"^(originally published:?|published on)\s*", "", line.strip(), flags=re.I)
+    line = re.sub(r"^((originally )?published( on)?:?)\s*", "", line.strip(), flags=re.I)
     if len(line) > 20:
         return None
     for fmt in DATE_FORMATS:
@@ -81,6 +131,10 @@ def parse_lines(lines: list[str]) -> list[Entry]:
 def norm(s: str | None) -> str:
     s = re.sub(r"\(?https?://\S+\)?", " ", s or "")
     s = re.sub(r"\(\d{3,4} x \d{3,4}\)", " ", s)             # "(854 x 480)" from downloads
+    # A YouTube id yt-dlp put in the file name: "Title [gokOOUtBDfgt].mp4", "Title_QMvPntHbmRI.mp4"
+    s = re.sub(r"\s*\[[A-Za-z0-9_-]{10,12}\](?=\.\w{2,4}$|$)", "", s.strip())
+    s = re.sub(r"[_ -](?=[A-Za-z0-9_-]{11}\.\w{2,4}$)(?=[^.]*[a-z])(?=[^.]*[A-Z0-9])[A-Za-z0-9_-]{11}(?=\.\w{2,4}$)",
+               "", s)
     s = unicodedata.normalize("NFKC", s)
     s = re.sub(r"[^\w\s.]", " ", s)                         # "⧸", "：" and other punctuation: a space
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
@@ -100,7 +154,7 @@ def match(entries: list[Entry], videos: list[tuple[str, str]]) -> list[Match]:
             by_key.setdefault(key, []).append(vid)
     out = []
     for e in entries:
-        keys = [k for k in dict.fromkeys((norm(e.title), norm(e.file))) if k]
+        keys = [k for k in dict.fromkeys(norm(n) for n in e.names()) if k]
         m = Match(e)
         exact = next((by_key[k] for k in keys if k in by_key), None)
         if exact:

@@ -473,16 +473,20 @@ still finds the moment, shown as **Shown** in the results.
 published on the channel, where known. Lists (videos, search, music, map) sort by the upload date
 and fall back to the Drive date; the video page and the video cards show it.
 
-- **Import** from the channel's list of uploads (the Word document: a date, `Text: <title>`,
-  `File name: <file>` per upload; for republished videos `Originally Published: January 21, 2020`).
-  Titles are compared loosely (punctuation, `_` for `:`, Telegram links, "AHK app" = "Alien
-  Human Kind appendix"), but numbers must agree (part 2 never matches part 3) and a language or
-  clip variant ("SPANISH", "trailer") is another video. A video listed more than once gets its
-  earliest date. Titles several videos share ("Have a great weekend") are reported, not guessed.
+- **Import** from the channel's list of uploads, as text (`dates.txt`: per upload its title
+  lines, maybe `[title](https://t.me/...)` and `Published Jun 19, 2020`, ending in a line
+  `MM/DD/YYYY <file name>`) or the older Word layout (a date, `Text: <title>`, `File name: <file>`;
+  `Originally Published: January 21, 2020`). A stated first publication date wins over the
+  upload date. Titles are compared loosely (punctuation, `_` for `:`, Telegram links, the
+  YouTube id in a downloaded file name, "AHK app" = "Alien Human Kind appendix"), but numbers
+  must agree (part 2 never matches part 3) and a language or clip variant ("SPANISH",
+  "trailer") is another video. A video listed more than once gets its earliest date, and a
+  later re-upload without a "Published" line never replaces an older date. Titles several
+  videos share ("Have a great weekend") are reported, not guessed.
 
   ```bash
-  make import-dates FILE="dates.docx"                 # report only: matches, near matches, skipped
-  make import-dates FILE="dates.docx" ARGS=--apply    # store them
+  make import-dates FILE="dates.txt"                 # report only: matches, near matches, skipped
+  make import-dates FILE="dates.txt" ARGS=--apply    # store them
   ```
 
   Copy the file to the server first (`scp`), and run it again whenever the list grows: it

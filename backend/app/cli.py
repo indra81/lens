@@ -160,11 +160,11 @@ def elements(limit: int | None, video_ids: list[str]) -> None:
 
 
 def import_dates(data: bytes, apply: bool) -> None:
-    """Upload dates from the channel's list (a .docx, read from stdin): prints what matches and
-    what not; with --apply stores the matches (never over a date an admin set by hand)."""
-    from app.upload_dates import match, parse_docx
+    """Upload dates from the channel's list (.txt or .docx, read from stdin): prints what matches
+    and what not; with --apply stores the matches (never over a date an admin set by hand)."""
+    from app.upload_dates import match, parse
 
-    entries = parse_docx(data)
+    entries = parse(data)
     with engine.connect() as db:
         rows = db.execute(text(
             "SELECT id::text, title, uploaded_on, uploaded_on_source FROM videos"
@@ -174,10 +174,13 @@ def import_dates(data: bytes, apply: bool) -> None:
     groups: dict[str, list] = {"exact": [], "near": [], "ambiguous": [], "none": [], "later": []}
     for m in results:
         groups[m.how.split()[0]].append(m)
-    changes = []
+    changes, kept = [], []
     for m in groups["exact"] + groups["near"]:
         v = current[m.video_ids[0]]
         if v.uploaded_on_source == "manual" or v.uploaded_on == m.entry.uploaded_on:
+            continue
+        if v.uploaded_on and m.entry.uploaded_on > v.uploaded_on and not m.entry.original:
+            kept.append((v, m.entry.uploaded_on))   # a re-upload date: the older date stays
             continue
         changes.append((v.id, m.entry.uploaded_on, v.title))
     show = lambda m: m.entry.title or m.entry.file  # noqa: E731
@@ -192,7 +195,17 @@ def import_dates(data: bytes, apply: bool) -> None:
     print(f"  {len(groups['none'])} not in the library:")
     for m in groups["none"]:
         print(f"    {m.entry.uploaded_on}  {show(m)!r}" + (f"  (closest: {m.best!r})" if m.best else ""))
-    print(f"{len(changes)} videos get a new upload date" + ("" if apply else " (nothing changed: add --apply)"))
+    if kept:
+        print(f"  {len(kept)} keep their older date (the list has a later upload, no first publication date):")
+        for v, d in kept:
+            print(f"    {v.uploaded_on} (list: {d})  {v.title!r}")
+    changed = [(vid, d, t) for vid, d, t in changes if current[vid].uploaded_on]
+    if changed:
+        print(f"  {len(changed)} videos already have another upload date, which changes:")
+        for vid, d, t in changed:
+            print(f"    {current[vid].uploaded_on} -> {d}  {t!r}")
+    print(f"{len(changes)} videos get a new upload date ({len(changes) - len(changed)} had none)"
+          + ("" if apply else " (nothing changed: add --apply)"))
     if apply and changes:
         with engine.begin() as db:
             db.execute(
@@ -282,7 +295,7 @@ def main() -> None:
     el = sub.add_parser("elements", help="List the visible elements in frames of already analysed videos")
     el.add_argument("--limit", type=int, help="only this many videos (newest first)")
     el.add_argument("--video", action="append", default=[], help="only this video id (repeatable)")
-    imp = sub.add_parser("import-dates", help="Upload dates from the channel's list (.docx on stdin)")
+    imp = sub.add_parser("import-dates", help="Upload dates from the channel's list (.txt or .docx on stdin)")
     imp.add_argument("--apply", action="store_true", help="store them (without: only the report)")
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
@@ -312,7 +325,7 @@ def main() -> None:
         return
     if args.command == "import-dates":
         if sys.stdin.isatty():
-            sys.exit("Give the .docx on stdin: make import-dates FILE=dates.docx")
+            sys.exit("Give the list on stdin: make import-dates FILE=dates.txt")
         import_dates(sys.stdin.buffer.read(), args.apply)
         return
     if args.command == "elements":

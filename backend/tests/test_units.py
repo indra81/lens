@@ -694,3 +694,25 @@ def test_related_clean_words():
 
     assert clean_words("UFO", ["Flying saucer", "flying saucer", "ufo", "x", "spaceship."]) == "Flying saucer, spaceship"
     assert clean_words("UFO", "nope") is None
+
+
+def test_upload_dates_text_layout():
+    from datetime import date
+
+    from app.upload_dates import norm, parse
+
+    data = """leftover line
+The FACE of AZAZAEL
+[The FACE of AZAZAEL](https://t.me/c/1/630)
+02/10/2022 The FACE of AZAZAEL 8867.100 [gokOOUtBDfgt].mp4
+TEK-HENAI (part 1 of 2)
+
+Originally Published: January 24, 2020
+10/31/2023 TEK-HENAI (part 1 of 2).mp4
+""".encode()
+    a, b = parse(data)
+    assert (a.uploaded_on, a.title, a.other_names) == (date(2022, 2, 10), "The FACE of AZAZAEL", ["leftover line"])
+    assert norm(a.file) == "the face of azazael 8867 100"
+    assert (b.uploaded_on, b.title) == (date(2020, 1, 24), "TEK-HENAI (part 1 of 2)")
+    assert norm("38_MINUTES_of_ADVICE_QMvPntHbmRI.mp4") == "38 minutes of advice"
+    assert norm("EVIDENCE_and_CONFIRMATIONS.mp4") == "evidence and confirmations"
