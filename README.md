@@ -442,7 +442,10 @@ starts at the beginning and offers **Mark as not watched**. Each member only see
 ### Screenshots and what they show
 
 The analysis keeps a frame at each scene change (at most one every 2 s, at least one every 20 s;
-up to 5 a minute) and Gemini describes each: one sentence, the text on screen, the key visual, and
+up to 5 a minute), plus frames where **new text appears** over the same picture (a name card on a
+portrait changes too few pixels to count as a scene change): the skipped keyframes are read locally
+with Tesseract and kept when new words show up (English letters; a third of the frame limit at
+most). Gemini describes each: one sentence, the text on screen, the key visual, and
 a list of **visible elements** (objects, symbols, logos, artworks, animals, small background
 details). Search covers all of it, so a word nobody says or writes ("owl statue", "cigarette")
 still finds the moment, shown as **Shown** in the results.

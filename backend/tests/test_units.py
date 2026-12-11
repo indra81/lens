@@ -716,3 +716,29 @@ Originally Published: January 24, 2020
     assert (b.uploaded_on, b.title) == (date(2020, 1, 24), "TEK-HENAI (part 1 of 2)")
     assert norm("38_MINUTES_of_ADVICE_QMvPntHbmRI.mp4") == "38 minutes of advice"
     assert norm("EVIDENCE_and_CONFIRMATIONS.mp4") == "evidence and confirmations"
+
+
+def test_text_frames_rules():
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    from worker.pipeline import Keyframe, changed_share, has_new_text, with_text_frames
+
+    assert has_new_text({"his", "name"}, {"ioannis", "tamouras"})
+    assert has_new_text(set(), {"altamouras"})           # one name is enough
+    assert not has_new_text({"his", "name"}, {"his", "name", "tal"})  # one short new word: junk
+    assert not has_new_text(set(), set())
+
+    a = Image.new("L", (320, 180), 60)
+    b = a.copy()
+    ImageDraw.Draw(b).rectangle((20, 70, 300, 110), fill=250)   # a band of text over the picture
+    assert changed_share(a, a) == 0 and changed_share(a, b) > 0.1
+
+    kept = [Keyframe(float(t), Path(f"{t}")) for t in range(0, 200, 1)]
+    text = [Keyframe(t + 0.5, Path("t")) for t in range(0, 100, 1)]
+    out = with_text_frames(kept, text, 150)
+    assert len(out) == 150 and sum(k.path == Path("t") for k in out) == 50
+    assert [k.t_s for k in out] == sorted(k.t_s for k in out)
+    few = with_text_frames(kept[:10], text[:3], 150)
+    assert len(few) == 13

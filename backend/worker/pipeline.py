@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageEnhance, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageEnhance, ImageOps, ImageStat
 from sqlalchemy import text
 
 from app import embeddings
@@ -46,6 +46,14 @@ FRAME_MAX_GAP_S = 20         # at least one frame per 20 s, even without cuts
 # that didn't really change are dropped afterwards by the perceptual hash (FRAME_DUPLICATE_BITS).
 FRAME_SCENE_CHANGE = 0.06
 FRAME_DUPLICATE_BITS = 6     # frames whose perceptual hashes differ by fewer bits are dropped
+# Text that appears over an unchanged picture (a name card on a portrait) changes only a few per cent
+# of the pixels: below the shot-change score and the perceptual hash, and no more than a person
+# moving. So the keyframes skipped above are read (Tesseract, local, free) and kept when new words
+# appear. Only words read with this confidence count (textures give low-confidence junk), at the
+# screenshot size (a 640 px frame read "Ioannis" at 82%, the 1280 px one at 97%).
+FRAME_TEXT_MIN_CONF = 75
+FRAME_TEXT_MIN_CHANGE = 0.01  # share of pixels that must change before a frame is read at all
+FRAME_TEXT_SHARE = 3          # text frames take at most a third of the frame limit
 # Long videos keep this many frames, spread evenly: 150, or 5 a minute if that is more (a 76-minute
 # talk of scrolling text slides had ~600 distinct frames, and 150 skipped its first minute of slides).
 MAX_FRAMES = 150
@@ -147,6 +155,46 @@ def spread(items: list, limit: int) -> list:
         return items
     step = (len(items) - 1) / (limit - 1)
     return [items[round(i * step)] for i in range(limit)]
+
+
+def changed_share(a: Image.Image, b: Image.Image, size=(160, 90), threshold: int = 40) -> float:
+    """Share of pixels that clearly changed between two frames (0-1)."""
+    diff = ImageChops.difference(a.convert("L").resize(size), b.convert("L").resize(size))
+    return sum(1 for v in diff.getdata() if v > threshold) / (size[0] * size[1])
+
+
+TEXT_WORD = re.compile(r"[^\W\d_]{3,}")
+
+
+def ocr_words(path: Path) -> set[str]:
+    """Words of 3+ letters Tesseract reads on a frame with FRAME_TEXT_MIN_CONF confidence."""
+    try:
+        r = subprocess.run(["tesseract", str(path), "-", "-l", "eng", "--psm", "11", "tsv"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("tesseract failed: %s", exc)
+        return set()
+    words: set[str] = set()
+    for line in r.stdout.splitlines()[1:]:
+        cols = line.split("\t")
+        try:
+            if len(cols) == 12 and cols[11].strip() and float(cols[10]) >= FRAME_TEXT_MIN_CONF:
+                words |= {w.lower() for w in TEXT_WORD.findall(cols[11])}
+        except ValueError:
+            continue
+    return words
+
+
+def has_new_text(before: set[str], now: set[str]) -> bool:
+    """New words on screen: two or more, or one of 5+ letters (a name)."""
+    new = now - before
+    return len(new) >= 2 or any(len(w) >= 5 for w in new)
+
+
+def with_text_frames(kept: list, text_frames: list, limit: int) -> list:
+    """The frame limit, shared: text frames (at most a third) first, the rest spread evenly."""
+    text_frames = spread(text_frames, limit // FRAME_TEXT_SHARE) if text_frames else []
+    return sorted(spread(kept, limit - len(text_frames)) + text_frames, key=lambda k: k.t_s)
 
 
 def frame_limit(duration_s: float) -> int:
@@ -289,8 +337,51 @@ def extract_keyframes(ctx: Context) -> None:
             continue
         kept.append(kf)
         last_hash = h
-    ctx.keyframes = spread(kept, frame_limit(ctx.duration))
-    log.info("keyframes: %d decoded, %d distinct, %d kept", len(frames), len(kept), len(ctx.keyframes))
+    text_frames = find_text_frames(ctx, kept)
+    ctx.keyframes = with_text_frames(kept, text_frames, frame_limit(ctx.duration))
+    log.info("keyframes: %d decoded, %d distinct, %d with new text, %d kept",
+             len(frames), len(kept), len(text_frames), len(ctx.keyframes))
+
+
+def find_text_frames(ctx: Context, kept: list[Keyframe]) -> list[Keyframe]:
+    """Keyframes skipped by extract_keyframes that show new words (see FRAME_TEXT_MIN_CONF):
+    each is compared with the frame kept or added just before it."""
+    out_dir = ctx.work / "text-frames"
+    out_dir.mkdir(exist_ok=True)
+    stderr = _ffmpeg(
+        "-skip_frame", "nokey", "-i", str(ctx.video_path),
+        "-vf", f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{FRAME_MIN_GAP_S})',"
+               f"scale='min({FRAME_SAVE_WIDTH},iw)':-2,showinfo",
+        "-fps_mode", "vfr", "-q:v", "3", str(out_dir / "%05d.jpg"),
+        capture=True,
+    )
+    times = [float(m) for m in re.findall(r"Parsed_showinfo.*?pts_time:\s*([\d.]+)", stderr)]
+    candidates = [Keyframe(t, f) for t, f in zip(times, sorted(out_dir.glob("*.jpg")))]
+    if not candidates:
+        return []
+    near = lambda t: min(candidates, key=lambda c: abs(c.t_s - t))  # noqa: E731 — same size as candidates
+    events = sorted([(k.t_s, True, near(k.t_s)) for k in kept]
+                    + [(c.t_s, False, c) for c in candidates if all(abs(c.t_s - k.t_s) > 0.05 for k in kept)],
+                    key=lambda e: e[0])
+    found: list[Keyframe] = []
+    ref: Keyframe | None = None
+    ref_img: Image.Image | None = None
+    ref_words: set[str] | None = None
+    for _, is_kept, kf in events:
+        with Image.open(kf.path) as img:
+            img = img.convert("L")
+        if is_kept:
+            ref, ref_img, ref_words = kf, img, None
+            continue
+        if ref_img is None or is_blank(img) or changed_share(ref_img, img) < FRAME_TEXT_MIN_CHANGE:
+            continue
+        if ref_words is None:
+            ref_words = ocr_words(ref.path)
+        words = ocr_words(kf.path)
+        if has_new_text(ref_words, words):
+            found.append(kf)
+            ref, ref_img, ref_words = kf, img, words
+    return found
 
 
 TRANSCRIBE_SCHEMA = {
