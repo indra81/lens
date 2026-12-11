@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { askConfirm } from '../confirm'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type FixPart, type FixSuggestion, type SearchLog } from '../api'
+import { api, formatTime, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type FixPart, type FixSuggestion, type SearchLog, type WatchHistory } from '../api'
 import { currentUser } from '../auth'
 
 const me = currentUser()
@@ -19,6 +19,33 @@ const searchesShown = computed(() => {
   const all = (searchLog.value?.recent ?? []).filter((s) => !onlyNotFound.value || s.videos + s.moments === 0)
   return showAllSearches.value ? all : all.slice(0, 10)
 })
+// Watch history: who watched which video, how far, and with which translation.
+const watching = ref<WatchHistory | null>(null)
+const watchMember = ref<string | null>(null)
+const showAllWatching = ref(false)
+const watchingShown = computed(() => {
+  const all = watching.value?.recent ?? []
+  return showAllWatching.value ? all : all.slice(0, 10)
+})
+const languages = new Intl.DisplayNames(['en'], { type: 'language' })
+function watchLang(w: WatchHistory['recent'][number]) {
+  if (!w.lang) return 'original'
+  const name = languages.of(w.lang) ?? w.lang
+  return `${name} translation${w.dubbed ? ' (spoken)' : ''}`
+}
+function watchHow(w: WatchHistory['recent'][number]) {
+  return w.watched ? 'watched to the end' : `up to ${formatTime(w.position_s)} of ${formatTime(w.duration_s)}`
+}
+// Opens the video where the member was, with the translation they had on.
+function watchLink(w: WatchHistory['recent'][number]) {
+  const q = new URLSearchParams({ t: String(Math.floor(w.position_s)) })
+  if (w.lang) q.set('lang', w.lang)
+  return `/videos/${w.video_id}?${q}`
+}
+async function loadWatching() {
+  watching.value = await api.watching(watchMember.value ?? undefined)
+}
+
 const error = ref('')
 let timer: number | undefined
 
@@ -46,6 +73,7 @@ async function load() {
     refusals.value = await api.refusals()
     fixes.value = await api.fixes()
     searchLog.value = await api.searches()
+    await loadWatching()
     error.value = ''
   } catch (e) {
     error.value = String(e)
@@ -284,6 +312,40 @@ onUnmounted(() => window.clearInterval(timer))
           </template>
         </v-list-item>
       </v-list>
+    </v-card>
+
+    <!-- Watch history: which member watched which video, and with which translation -->
+    <v-card v-if="watching" variant="flat" border class="mt-4">
+      <v-card-title class="text-subtitle-1 d-flex align-center flex-wrap ga-2">
+        Watching
+        <v-spacer />
+        <v-select
+          v-model="watchMember"
+          :items="[{ title: 'All members', value: null }, ...watching.members.map((m) => ({ title: `${m.user_name} (${m.videos})`, value: m.user_sub }))]"
+          density="compact"
+          variant="outlined"
+          hide-details
+          style="max-width: 260px"
+          @update:model-value="showAllWatching = false; loadWatching()"
+        />
+      </v-card-title>
+      <v-list v-if="watchingShown.length" density="compact" lines="two">
+        <v-list-item
+          v-for="w in watchingShown"
+          :key="`${w.user_sub}-${w.video_id}`"
+          :to="watchLink(w)"
+          :title="w.title"
+          :subtitle="`${w.user_name} · ${when(w.updated_at)} · ${watchHow(w)} · ${watchLang(w)}`"
+        >
+          <template #prepend>
+            <v-icon :icon="w.watched ? 'mdi-eye-check-outline' : 'mdi-play-circle-outline'" size="small" />
+          </template>
+        </v-list-item>
+      </v-list>
+      <v-card-text v-else class="text-medium-emphasis">Nobody has watched a video yet.</v-card-text>
+      <v-card-actions v-if="!showAllWatching && watching.recent.length > 10">
+        <v-btn size="small" variant="text" @click="showAllWatching = true">Show more</v-btn>
+      </v-card-actions>
     </v-card>
 
     <!-- What members search for (search bar), and what found nothing -->

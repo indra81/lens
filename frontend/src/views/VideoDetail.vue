@@ -95,6 +95,15 @@ const visualName = (f: Frame) => shown.value?.visuals[f.id] ?? f.subject
 const dateEvent = (d: VideoDate) => shown.value?.dates[d.id] ?? d.event
 const visualNote = (f: Frame) => shown.value?.visual_notes?.[f.id] ?? f.description
 const ocrText = (f: Frame) => shown.value?.ocr?.[f.id] ?? f.ocr_text
+// Text on screen is shown whole; only a long one (a page of text) starts folded to 10 lines.
+const LONG_TEXT = 600
+const isLongText = (f: Frame) => (ocrText(f)?.length ?? 0) > LONG_TEXT
+const openText = ref(new Set<number>())
+function toggleText(id: number) {
+  const open = new Set(openText.value)
+  if (!open.delete(id)) open.add(id)
+  openText.value = open
+}
 const tagName = (t: { id: number; name: string }) => shown.value?.tags?.[t.id] ?? t.name
 const label = (key: string, english: string) => shown.value?.labels?.[key] ?? english
 const kindLabel = (k: string) => label(k, VISUAL_KINDS[k]?.label ?? k)
@@ -533,7 +542,7 @@ function savePosition(keepalive = false) {
   if (!p || !Number.isFinite(p.duration) || !p.duration) return
   const pos = p.currentTime || lastPos
   if (pos < 1) return
-  saveProgress(props.id, pos, p.duration, keepalive)
+  saveProgress(props.id, pos, p.duration, keepalive, tr.value?.lang ?? null, dubPlaying.value)
   lastSaved = Date.now()
 }
 function startOver() {
@@ -1320,7 +1329,17 @@ onUnmounted(() => {
               <v-img :src="f.screenshot_url!" :alt="f.ocr_text ?? ''" aspect-ratio="16/9" cover />
               <v-card-text class="pa-2 text-body-2">
                 <v-chip size="x-small" variant="tonal" color="primary" class="mr-1">{{ formatTime(f.t_s) }}</v-chip>
-                <span class="clamp-4" dir="auto">{{ ocrText(f) }}</span>
+                <span
+                  dir="auto"
+                  class="screen-text"
+                  :class="{ 'clamp-10': isLongText(f) && !openText.has(f.id) }"
+                >{{ ocrText(f) }}</span>
+                <a
+                  v-if="isLongText(f)"
+                  href="#"
+                  class="d-block text-primary text-caption mt-1"
+                  @click.prevent.stop="toggleText(f.id)"
+                >{{ openText.has(f.id) ? 'Show less' : 'Show all' }}</a>
                 <div v-if="me.isAdmin" class="text-right">
                   <v-btn
                     size="x-small"

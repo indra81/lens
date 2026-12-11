@@ -337,6 +337,35 @@ def searches(limit: int = Query(default=200, ge=1, le=1000), db: Connection = De
     return {"recent": [dict(r) for r in recent], "top": [dict(r) for r in top]}
 
 
+@router.get("/watching")
+def watching(limit: int = Query(default=200, ge=1, le=1000), member: str | None = Query(default=None, max_length=200),
+             db: Connection = Depends(get_db), _: User = Depends(require("admin"))):
+    """Watch history: which member watched which video, latest first, how far, and with which
+    translation; optionally of one member. Also the members, for the filter."""
+    rows = db.execute(
+        text(
+            """
+            SELECT w.user_sub, coalesce(w.user_name, w.user_sub) AS user_name, w.video_id, v.title,
+                   w.position_s, w.duration_s, w.watched, w.lang, w.dubbed, w.started_at, w.updated_at
+            FROM watch_progress w JOIN videos v ON v.id = w.video_id
+            WHERE CAST(:member AS text) IS NULL OR w.user_sub = CAST(:member AS text)
+            ORDER BY w.updated_at DESC LIMIT :limit
+            """
+        ),
+        {"member": member, "limit": limit},
+    ).mappings()
+    members = db.execute(
+        text(
+            """
+            SELECT user_sub, coalesce(max(user_name), user_sub) AS user_name, count(*) AS videos,
+                   max(updated_at) AS last_at
+            FROM watch_progress GROUP BY user_sub ORDER BY last_at DESC
+            """
+        )
+    ).mappings()
+    return {"recent": [dict(r) for r in rows], "members": [dict(m) for m in members]}
+
+
 @router.patch("/videos/{video_id}/segments/{segment_id}")
 def edit_segment(video_id: UUID, segment_id: int, body: SegmentEdit, db: Connection = Depends(get_db),
                  user: User = Depends(require("admin"))):

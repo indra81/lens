@@ -111,6 +111,7 @@ const initials = user.name
         <v-list density="compact" min-width="200">
           <v-list-item :title="user.name" :subtitle="user.isAdmin ? 'Admin' : 'Member'" />
           <v-divider />
+          <v-list-item prepend-icon="mdi-history" title="My history" to="/history" />
           <v-list-item prepend-icon="mdi-shield-account-outline" title="Account & security" @click="openAccount" />
           <v-list-item prepend-icon="mdi-logout" title="Sign out" @click="signOut" />
         </v-list>
