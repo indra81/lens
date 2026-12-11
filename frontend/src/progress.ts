@@ -37,8 +37,10 @@ export function progressShare(videoId: string): number {
 // Same rule as the server (backend/app/routers/progress.py).
 const isWatched = (pos: number, dur: number) => pos >= dur * 0.92 || (dur >= 600 && dur - pos <= 30)
 
-/** Saves the position here at once and on the server. keepalive: also when the page is closing. */
-export function saveProgress(videoId: string, position: number, duration: number, keepalive = false) {
+/** Saves the position here at once and on the server. keepalive: also when the page is closing.
+ *  lang/dubbed: the translation on screen (and whether it is heard), for the admins' history. */
+export function saveProgress(videoId: string, position: number, duration: number, keepalive = false,
+                             lang: string | null = null, dubbed = false) {
   if (!(duration > 0) || position < 0) return
   const old = state.byId[videoId]
   state.byId[videoId] = {
@@ -47,7 +49,7 @@ export function saveProgress(videoId: string, position: number, duration: number
     duration_s: duration,
     watched: (old?.watched ?? false) || isWatched(position, duration),
   }
-  api.saveProgress(videoId, position, duration, keepalive).catch(() => {})
+  api.saveProgress(videoId, position, duration, keepalive, lang, dubbed).catch(() => {})
 }
 
 export async function clearProgress(videoId: string) {

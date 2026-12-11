@@ -439,6 +439,14 @@ to the end (its last 8%, or for videos of 10 minutes and more its last 30 second
 started video continues where they left off ("Start from the beginning" goes back); a watched one
 starts at the beginning and offers **Mark as not watched**. Each member only sees their own.
 
+**Watch history (admins):** Processing → **Watching** lists who watched which video, latest
+first: how far they got, when, and with which translation (or the original; "spoken" when the
+dub played). Pick a member to see only theirs; a row opens the video at their place with their
+translation on, e.g. to check a translation a member says is wrong. It's the same
+`watch_progress` row (one per member and video, the latest language), so a member's
+**Mark as not watched** also removes it from the history. Members' names and languages are kept
+from this version on; older rows show the name from the search or admin log, and no language.
+
 ### Screenshots and what they show
 
 The analysis keeps a frame at each scene change (at most one every 2 s, at least one every 20 s;

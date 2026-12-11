@@ -716,3 +716,39 @@ Originally Published: January 24, 2020
     assert (b.uploaded_on, b.title) == (date(2020, 1, 24), "TEK-HENAI (part 1 of 2)")
     assert norm("38_MINUTES_of_ADVICE_QMvPntHbmRI.mp4") == "38 minutes of advice"
     assert norm("EVIDENCE_and_CONFIRMATIONS.mp4") == "evidence and confirmations"
+
+
+def test_progress_lang_is_a_language_code():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.routers.progress import ProgressIn
+
+    assert ProgressIn(position_s=1, duration_s=2, lang="nl").lang == "nl"
+    assert ProgressIn(position_s=1, duration_s=2, lang="pt-BR").lang == "pt-BR"
+    assert ProgressIn(position_s=1, duration_s=2).lang is None
+    for bad in ("<script>", "dutch translation", "nl'; --", "x" * 40):
+        with pytest.raises(ValidationError):
+            ProgressIn(position_s=1, duration_s=2, lang=bad)
+
+
+def test_watch_history_is_admin_only():
+    """OWASP A01: a member (not admin) can't read other members' watch history."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import User, current_user
+    from app.db import get_db
+    from app.routers import admin
+
+    app = FastAPI()
+    app.include_router(admin.router)
+
+    app.dependency_overrides[get_db] = lambda: iter([None])
+    try:
+        app.dependency_overrides[current_user] = lambda: User("m1", "Member", frozenset({"member"}))
+        assert TestClient(app).get("/api/admin/watching").status_code == 403
+        app.dependency_overrides.pop(current_user)
+        assert TestClient(app).get("/api/admin/watching").status_code == 401
+    finally:
+        app.dependency_overrides.clear()

@@ -301,6 +301,16 @@ export interface SearchLog {
   top: { query: string; times: number; members: number; found: boolean }[]   // last 30 days
 }
 
+/** Admins: who watched what (one row per member and video, latest first). */
+export interface WatchHistory {
+  recent: {
+    user_sub: string; user_name: string; video_id: string; title: string
+    position_s: number; duration_s: number; watched: boolean
+    lang: string | null; dubbed: boolean; started_at: string; updated_at: string
+  }[]
+  members: { user_sub: string; user_name: string; videos: number; last_at: string }[]
+}
+
 export interface WatchProgress {
   video_id: string
   position_s: number
@@ -336,8 +346,11 @@ export const api = {
   editSummary: (videoId: string, summary: string) =>
     request<{ summary: string | null }>('PATCH', `/api/admin/videos/${videoId}/summary`, { summary }),
   myProgress: () => request<WatchProgress[]>('GET', '/api/me/progress'),
-  saveProgress: (videoId: string, position_s: number, duration_s: number, keepalive = false) =>
-    request<void>('PUT', `/api/videos/${videoId}/progress`, { position_s, duration_s }, keepalive),
+  saveProgress: (videoId: string, position_s: number, duration_s: number, keepalive = false,
+                 lang: string | null = null, dubbed = false) =>
+    request<void>('PUT', `/api/videos/${videoId}/progress`, { position_s, duration_s, lang, dubbed }, keepalive),
+  watching: (member?: string) =>
+    request<WatchHistory>('GET', `/api/admin/watching${member ? `?member=${encodeURIComponent(member)}` : ''}`),
   clearProgress: (videoId: string) => request<void>('DELETE', `/api/videos/${videoId}/progress`),
   fixes: () => request<FixSuggestion[]>('GET', '/api/admin/fixes'),
   closeFix: (id: number) => request<void>('DELETE', `/api/admin/fixes/${id}`),
