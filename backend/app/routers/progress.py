@@ -3,13 +3,14 @@ The player saves the position every few seconds; thumbnails show it as a red bar
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.auth import User, require
 from app.db import get_db
+from app.routers.videos import _media_url
 
 router = APIRouter(prefix="/api", tags=["progress"])
 
@@ -75,3 +76,28 @@ def my_progress(db: Connection = Depends(get_db), user: User = Depends(require("
         {"sub": user.sub},
     ).mappings()
     return [dict(r) for r in rows]
+
+
+@router.get("/me/history")
+def my_history(limit: int = Query(default=500, ge=1, le=2000), db: Connection = Depends(get_db),
+               user: User = Depends(require("member"))):
+    """The member's own watch history, latest first: how far, when, and with which translation.
+    Only ever their own rows (the user comes from the sign-in, never from the request)."""
+    rows = db.execute(
+        text(
+            """
+            SELECT w.video_id, v.title, v.thumbnail_path, w.position_s, w.duration_s, w.watched,
+                   w.lang, w.dubbed, w.started_at, w.updated_at
+            FROM watch_progress w JOIN videos v ON v.id = w.video_id
+            WHERE w.user_sub = :sub AND v.removed_at IS NULL
+            ORDER BY w.updated_at DESC LIMIT :limit
+            """
+        ),
+        {"sub": user.sub, "limit": limit},
+    ).mappings()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["thumbnail_url"] = _media_url(item.pop("thumbnail_path"))
+        out.append(item)
+    return out

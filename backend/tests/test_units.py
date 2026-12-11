@@ -752,3 +752,34 @@ def test_watch_history_is_admin_only():
         assert TestClient(app).get("/api/admin/watching").status_code == 401
     finally:
         app.dependency_overrides.clear()
+
+
+def test_my_history_is_only_the_members_own():
+    """OWASP A01: the history is read for the signed-in member; the request can't pick another."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import User, current_user
+    from app.db import get_db
+    from app.routers import progress
+
+    seen = []
+
+    class FakeDb:
+        def execute(self, _sql, params):
+            seen.append(params)
+
+            class Result:
+                def mappings(self):
+                    return []
+            return Result()
+
+    app = FastAPI()
+    app.include_router(progress.router)
+    app.dependency_overrides[get_db] = lambda: FakeDb()
+    client = TestClient(app)
+    assert client.get("/api/me/history").status_code == 401
+    app.dependency_overrides[current_user] = lambda: User("me", "Me", frozenset({"member"}))
+    r = client.get("/api/me/history?sub=someone-else&user_sub=someone-else")
+    assert r.status_code == 200 and r.json() == []
+    assert seen == [{"sub": "me", "limit": 500}]
