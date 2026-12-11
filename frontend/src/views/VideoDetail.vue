@@ -533,7 +533,7 @@ function savePosition(keepalive = false) {
   if (!p || !Number.isFinite(p.duration) || !p.duration) return
   const pos = p.currentTime || lastPos
   if (pos < 1) return
-  saveProgress(props.id, pos, p.duration, keepalive)
+  saveProgress(props.id, pos, p.duration, keepalive, tr.value?.lang ?? null, dubPlaying.value)
   lastSaved = Date.now()
 }
 function startOver() {
