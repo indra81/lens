@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm } from '../confirm'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, formatDay, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
@@ -297,8 +298,16 @@ async function scanElements() {
 }
 
 async function reprocessVideo() {
-  if (!confirm('Reprocess this video from scratch? Its transcript is made again, and its translations, dubs '
-    + 'and corrected lines are deleted. Members can pick a language again afterwards.')) return
+  const ok = await askConfirm({
+    title: 'Reprocess this video from scratch?',
+    text: 'The whole analysis runs again: transcript, screenshots and topics are made anew. This deletes:',
+    items: ['Its translations', 'Its dubs (spoken translations)', 'Lines corrected by hand'],
+    note: 'Screenshots members added stay. Members can pick a language again once it is done.',
+    confirmText: 'Reprocess',
+    icon: 'mdi-refresh',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await api.reprocess(props.id)
     refreshNote.value = 'reprocess queued'
@@ -619,8 +628,33 @@ async function saveShot() {
   }
 }
 
+// Admins: take a misread screenshot (scribbles copied as letters) out of "Text on screen".
+async function hideText(f: Frame) {
+  const ok = await askConfirm({
+    title: `Hide the text at ${formatTime(f.t_s)}?`,
+    text: 'The screenshot leaves "Text on screen"; it stays in the video\'s screenshots and its description stays searchable.',
+    note: 'Reprocessing the video reads the frame again.',
+    confirmText: 'Hide',
+    icon: 'mdi-eye-off-outline',
+  })
+  if (!ok) return
+  try {
+    await api.hideScreenText(props.id, f.id)
+    video.value = await api.video(props.id)
+  } catch (e) {
+    refreshNote.value = String(e)
+  }
+}
+
 async function removeShot(f: Frame) {
-  if (!confirm(`Remove the screenshot at ${formatTime(f.t_s)}?`)) return
+  const ok = await askConfirm({
+    title: `Remove the screenshot at ${formatTime(f.t_s)}?`,
+    text: 'It disappears from this video and from search.',
+    confirmText: 'Remove',
+    icon: 'mdi-image-remove-outline',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await api.removeFrame(props.id, f.id)
     video.value = await api.video(props.id)
@@ -1306,8 +1340,18 @@ onUnmounted(() => {
                   class="d-block text-primary text-caption mt-1"
                   @click.prevent.stop="toggleText(f.id)"
                 >{{ openText.has(f.id) ? 'Show less' : 'Show all' }}</a>
-                <div v-if="me.isAdmin && shown?.ocr?.[f.id]" class="text-right">
+                <div v-if="me.isAdmin" class="text-right">
                   <v-btn
+                    size="x-small"
+                    variant="text"
+                    prepend-icon="mdi-eye-off-outline"
+                    title="Not readable text: take this screenshot out of Text on screen"
+                    @click.stop="hideText(f)"
+                  >
+                    Hide
+                  </v-btn>
+                  <v-btn
+                    v-if="shown?.ocr?.[f.id]"
                     size="x-small"
                     variant="text"
                     prepend-icon="mdi-pencil-outline"

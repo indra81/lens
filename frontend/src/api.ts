@@ -385,6 +385,8 @@ export const api = {
   removeTag: (videoId: string, tagId: number) => request<void>('DELETE', `/api/videos/${videoId}/tags/${tagId}`),
   setUploadedOn: (videoId: string, uploaded_on: string | null) =>
     request<{ uploaded_on: string | null }>('PUT', `/api/admin/videos/${videoId}/uploaded-on`, { uploaded_on }),
+  hideScreenText: (videoId: string, frameId: number) =>
+    request<void>('POST', `/api/admin/videos/${videoId}/frames/${frameId}/hide-text`),
   scanElements: (videoId: string) =>
     request<{ queued: boolean; frames: number }>('POST', `/api/admin/videos/${videoId}/elements`),
   addFrame: (videoId: string, t_s: number, note: string | null, image: string) =>

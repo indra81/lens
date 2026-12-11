@@ -342,7 +342,7 @@ def test_refused_frame_batches_are_split_then_read_locally(monkeypatch, tmp_path
             raise gemini.GeminiRefused("Gemini declined (RECITATION)")  # frame 3 quotes scripture
         return {"frames": [{"frame": i, "has_text": False} for i in range(1, n + 1)]}
     monkeypatch.setattr(pipeline.gemini, "generate_json", fake)
-    monkeypatch.setattr(pipeline, "read_text_locally", lambda path: "And Aaron shall cast lots")
+    monkeypatch.setattr(pipeline, "read_text_locally", lambda path, models="eng": "And Aaron shall cast lots")
     refused = []
     out = pipeline._describe_frames(frames, None, refused=refused)
     assert [kf.t_s for kf, _ in out] == [0.0, 1.0, 2.0, 3.0]  # nothing lost
@@ -783,3 +783,83 @@ def test_my_history_is_only_the_members_own():
     r = client.get("/api/me/history?sub=someone-else&user_sub=someone-else")
     assert r.status_code == 200 and r.json() == []
     assert seen == [{"sub": "me", "limit": 500}]
+
+
+def test_text_frames_rules():
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    from worker.pipeline import Keyframe, changed_share, has_new_text, with_text_frames
+
+    assert has_new_text({"his", "name"}, {"ioannis", "tamouras"})
+    assert has_new_text(set(), {"altamouras"})           # one name is enough
+    assert not has_new_text({"his", "name"}, {"his", "name", "tal"})  # one short new word: junk
+    assert not has_new_text(set(), set())
+
+    a = Image.new("L", (320, 180), 60)
+    b = a.copy()
+    ImageDraw.Draw(b).rectangle((20, 70, 300, 110), fill=250)   # a band of text over the picture
+    assert changed_share(a, a) == 0 and changed_share(a, b) > 0.1
+
+    kept = [Keyframe(float(t), Path(f"{t}")) for t in range(0, 200, 1)]
+    text = [Keyframe(t + 0.5, Path("t")) for t in range(0, 100, 1)]
+    out = with_text_frames(kept, text, 150)
+    assert len(out) == 150 and sum(k.path == Path("t") for k in out) == 50
+    assert [k.t_s for k in out] == sorted(k.t_s for k in out)
+    few = with_text_frames(kept[:10], text[:3], 150)
+    assert len(few) == 13
+
+
+def test_ocr_models_per_video():
+    from worker.pipeline import ocr_models, scripts_in
+
+    every = frozenset({"eng", "Latin", "Greek", "Cyrillic", "Arabic", "Hebrew", "HanS", "HanT", "Japanese", "Devanagari"})
+    assert ocr_models([], "The RESCUE & The TITANUS", installed=every) == "Latin+Greek+Cyrillic"
+    assert ocr_models(["en", "ar"], None, installed=every) == "Latin+Greek+Cyrillic+Arabic"
+    assert ocr_models(["el", "ru"], None, installed=every) == "Latin+Greek+Cyrillic"   # already in the base
+    assert ocr_models([], "مقطع فيديو", "שלום", installed=every) == "Latin+Greek+Cyrillic+Arabic+Hebrew"
+    # at most three extra scripts
+    assert ocr_models(["zh", "ja", "hi", "ar"], None, installed=every) == "Latin+Greek+Cyrillic+HanS+HanT+Japanese"
+    # only installed models; without the script models, English as before
+    assert ocr_models(["ar"], None, installed=frozenset({"eng", "Latin", "Greek"})) == "Latin+Greek"
+    assert ocr_models(["ar"], None, installed=frozenset({"eng"})) == "eng"
+    assert scripts_in("Ιωάννης Altamouras") == [] and scripts_in("東京") == ["HanS", "HanT"]
+
+
+def test_hide_screen_text_is_admin_only():
+    """OWASP A01: only an admin can take text out of "Text on screen"."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import User, current_user
+    from app.db import get_db
+    from app.routers import admin
+
+    app = FastAPI()
+    app.include_router(admin.router)
+    app.dependency_overrides[get_db] = lambda: None
+    url = "/api/admin/videos/182ca367-7cc7-45fa-9ae8-f0e32444e1d7/frames/1/hide-text"
+    assert TestClient(app).post(url).status_code == 401
+    app.dependency_overrides[current_user] = lambda: User("m1", "Member", frozenset({"member"}))
+    assert TestClient(app).post(url).status_code == 403
+    assert TestClient(app).post(url.replace("182ca367-7cc7-45fa-9ae8-f0e32444e1d7", "not-a-uuid")).status_code in (403, 422)
+
+
+def test_translation_memory_reuses_unchanged_lines():
+    from types import SimpleNamespace as S
+
+    from app.translate import _entries, memory_from, memory_key
+
+    src = {"title": "The Rescue", "summary": "A painter.", "dates": [S(id=1, event="Born")],
+           "segments": [S(text="His name is", language="en"), S(text="Ciao", language="it")],
+           "frames": [S(id=7, subject=None, description=None, has_text=True, ocr_text="WHO ARE YOU ?")],
+           "tags": [S(id=3, name="art")]}
+    content = {"title": "De Redding", "summary": "A painter.",          # summary came back untranslated
+               "segments": ["Zijn naam is", "Hallo"], "dates": {"1": "Geboren"},
+               "ocr": {"7": "WIE BEN JIJ ?"}, "tags": {"3": "kunst"}, "labels": {"transcript": "Transcript"}}
+    memory = memory_from(_entries(src), content)
+    assert memory[memory_key("his name is...")] == "Zijn naam is"   # case and punctuation don't count
+    assert memory[memory_key("Who are you?")] == "WIE BEN JIJ ?"
+    assert memory[memory_key("Born")] == "Geboren" and memory[memory_key("art")] == "kunst"
+    assert memory_key("A painter.") not in memory and memory_key("Transcript") not in memory   # asked again

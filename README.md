@@ -325,13 +325,16 @@ key visuals, text on screen, tags and those section headings) and the result is 
 saved copy at no cost. The page remembers the last language picked and shows it
 automatically on videos that already have it.
 
-- Cost: about $0.01–0.04 per video and language (a 45-minute talk with 37 screens of text, into Dutch: $0.024).
 - It runs in the api container (it already has `GEMINI_API_KEY`), in parts, with progress on the page.
 - Admins see **Translate again** to replace a bad translation.
 - Add a language to the list: one line in `LANGUAGES` in `backend/app/translate.py`.
 - When the Gemini credits are used up, the page says so; nothing is saved and it can be tried again later.
-- Reprocessing a video (new transcript) drops its saved translations and dubs: they followed the
-  old transcript line by line.
+- Reprocessing a video (new transcript) makes its translations again at the end, reusing every
+  line, slide, tag and heading whose text didn't change (corrections included); only new or
+  changed text goes to Gemini. Dubs are dropped: they followed the old transcript's timing, and
+  are made again when someone asks.
+- Cost: about $0.002 a minute of video per language with Gemini 3.5 Flash (a 76-minute talk
+  into Dutch: $0.16).
 
 ## Subtitles and dubbed audio
 
@@ -379,6 +382,9 @@ songs. What the worker does instead, and records in `gemini_refusals` for the ad
   **Cloud Speech-to-Text API** in the service account's project; about $0.016 a minute, so a
   fraction of a cent per gap. `SPEECH_FALLBACK=off` turns it off (the stretch is then left out).
 - **Text on screen**: a refused slide is read with Tesseract.
+- **Hide** (admins) on a "Text on screen" entry takes out text that was misread, such as scribbles
+  copied as letters. The screenshot and its description stay; a reprocess reads the frame again.
+  Gemini is also told to leave out writing it can't actually read.
 - **Translation**: a line Gemini won't translate keeps its original language; correct it with
   the pencil on the video page (that also takes it off the list). Gemini also tends to hand back
   quoted lines in another language (Italian, Spanish) unchanged: those are asked again plainly,
@@ -456,7 +462,12 @@ from this version on; older rows show the name from the search or admin log, and
 ### Screenshots and what they show
 
 The analysis keeps a frame at each scene change (at most one every 2 s, at least one every 20 s;
-up to 5 a minute) and Gemini describes each: one sentence, the text on screen, the key visual, and
+up to 5 a minute), plus frames where **new text appears** over the same picture (a name card on a
+portrait changes too few pixels to count as a scene change): the skipped keyframes are read locally
+with Tesseract and kept when new words show up (a third of the frame limit at most). Tesseract
+reads Latin, Greek and Cyrillic writing in every video, plus the scripts of the languages spoken in
+it or written in its title (Arabic, Hebrew, Hindi, Chinese, Japanese... up to three more); small
+frames (480p) are also read enlarged. Gemini describes each: one sentence, the text on screen, the key visual, and
 a list of **visible elements** (objects, symbols, logos, artworks, animals, small background
 details). Search covers all of it, so a word nobody says or writes ("owl statue", "cigarette")
 still finds the moment, shown as **Shown** in the results.

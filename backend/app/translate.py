@@ -199,30 +199,79 @@ def _source(db, video_id: str) -> dict:
             "tags": tags}
 
 
-def run(video_id: str, lang: str) -> None:
-    """Background task: translates the video and stores the result. Never raises."""
+def _entries(src: dict) -> list[tuple[str, str, str]]:
+    """Everything translated, as one flat list of (group, key, text); the result is put back by group."""
+    entries: list[tuple[str, str, str]] = [("title", "", src["title"]), ("summary", "", src["summary"])]
+    entries += [("segments", str(k), s.text or "") for k, s in enumerate(src["segments"])]
+    entries += [("dates", str(d.id), d.event or "") for d in src["dates"]]
+    for f in src["frames"]:
+        if f.subject:
+            entries += [("visuals", str(f.id), f.subject), ("visual_notes", str(f.id), f.description or "")]
+        if f.has_text and f.ocr_text:
+            entries.append(("ocr", str(f.id), f.ocr_text))
+    entries += [("tags", str(t.id), t.name) for t in src["tags"]]
+    entries += [("labels", k, v) for k, v in LABELS.items()]
+    return entries
+
+
+def memory_key(t: str) -> str:
+    """A line as remembered: case, spacing and punctuation don't count ("His name is..." and
+    "his name is" are the same line), since a new transcript often differs in just that."""
+    return " ".join(_words(t))
+
+
+def memory_from(entries: list[tuple[str, str, str]], content: dict) -> dict[str, str]:
+    """Source text -> its saved translation (corrections included), from a finished translation.
+    Lines left untranslated (refused) are not remembered, so they are asked again."""
+    memory: dict[str, str] = {}
+    segments = content.get("segments") or []
+    for group, key, source in entries:
+        if group in ("title", "summary"):
+            out = content.get(group)
+        elif group == "segments":
+            out = segments[int(key)] if int(key) < len(segments) else None
+        else:
+            out = (content.get(group) or {}).get(key)
+        if source.strip() and isinstance(out, str) and out.strip() and out != source:
+            memory.setdefault(memory_key(source), out)
+    return memory
+
+
+def saved_translations(db, video_id: str) -> list[dict]:
+    """Before a reprocess replaces the transcript: each finished translation of the video, with
+    what it said for each line (memory_from), so the new one can reuse every unchanged line."""
+    rows = db.execute(text("SELECT lang, lang_name, requested_by, content FROM video_translations"
+                           " WHERE video_id = :id AND status = 'done' AND content IS NOT NULL"), {"id": video_id}).all()
+    if not rows:
+        return []
+    entries = _entries(_source(db, video_id))
+    return [{"lang": r.lang, "lang_name": r.lang_name, "requested_by": r.requested_by,
+             "memory": memory_from(entries, r.content)} for r in rows]
+
+
+def run(video_id: str, lang: str, memory: dict[str, str] | None = None) -> None:
+    """Background task: translates the video and stores the result. Never raises. With memory
+    (after a reprocess, see saved_translations) lines translated before are reused as they were
+    and only new or changed text goes to Gemini."""
     usage = gemini.Usage()
+    memory = memory or {}
     try:
         with engine.connect() as db:
             src = _source(db, video_id)
             lang_name = db.execute(text("SELECT lang_name FROM video_translations WHERE video_id = :id AND lang = :lang"),
                                    {"id": video_id, "lang": lang}).scalar_one()
-        # Everything goes in one flat list of (group, key, text); the result is put back by group.
-        entries: list[tuple[str, str, str]] = [("title", "", src["title"]), ("summary", "", src["summary"])]
-        entries += [("segments", str(k), s.text or "") for k, s in enumerate(src["segments"])]
-        entries += [("dates", str(d.id), d.event or "") for d in src["dates"]]
-        for f in src["frames"]:
-            if f.subject:
-                entries += [("visuals", str(f.id), f.subject), ("visual_notes", str(f.id), f.description or "")]
-            if f.has_text and f.ocr_text:
-                entries.append(("ocr", str(f.id), f.ocr_text))
-        entries += [("tags", str(t.id), t.name) for t in src["tags"]]
-        entries += [("labels", k, v) for k, v in LABELS.items()]
+        entries = _entries(src)
         items = [e[2] for e in entries]
         out = list(items)
         spoken_in_target = {str(k) for k, s in enumerate(src["segments"]) if s.language == lang}
         todo = [i for i, (group, key, t) in enumerate(entries)
                 if t.strip() and not (group == "segments" and key in spoken_in_target)]
+        reused = {i for i in todo if memory_key(items[i]) in memory}
+        for i in reused:
+            out[i] = memory[memory_key(items[i])]
+        todo = [i for i in todo if i not in reused]
+        if memory:
+            log.info("translation of %s into %s: %d lines reused, %d to translate", video_id, lang, len(reused), len(todo))
         parts = split_parts([items[i] for i in todo])
         _progress(video_id, lang, 0, len(parts))
         refused: set[str] = set()
@@ -231,8 +280,9 @@ def run(video_id: str, lang: str) -> None:
             for i, t in zip(idx, _translate_part([items[i] for i in idx], lang_name, usage, refused)):
                 out[i] = t
             _progress(video_id, lang, n, len(parts))
-        seg_at = [i for i, e in enumerate(entries) if e[0] == "segments"]
-        fixed = redo_kept([(s.text or "", s.language, s.translation) for s in src["segments"]],
+        seg_at = [i for i, e in enumerate(entries) if e[0] == "segments" and i not in reused]
+        fixed = redo_kept([(src["segments"][int(entries[i][1])].text or "", src["segments"][int(entries[i][1])].language,
+                            src["segments"][int(entries[i][1])].translation) for i in seg_at],
                           [out[i] for i in seg_at], lang, lang_name, usage, refused)
         for i, t in zip(seg_at, fixed):
             out[i] = t
