@@ -213,7 +213,7 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   // The API no longer accepts the login: sign in again (not while the page is closing).
-  if (res.status === 401 && !keepalive) sessionExpired()
+  if (res.status === 401 && !keepalive) return sessionExpired()
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}))
     throw new Error(detail.detail ?? `${res.status} ${res.statusText}`)
