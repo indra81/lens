@@ -63,6 +63,9 @@ mark { background: var(--lens-mark); color: inherit; border-radius: 2px; padding
 .title-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .clamp-4 { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp-10 { display: -webkit-box; -webkit-line-clamp: 10; -webkit-box-orient: vertical; overflow: hidden; }
+/* Text read off the screen: keep its line breaks. */
+.screen-text { white-space: pre-line; }
 .ep-number { width: 2rem; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Video page */
