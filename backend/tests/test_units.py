@@ -687,3 +687,10 @@ def test_upload_dates_parse_and_match():
     got = [(m.how.split()[0], m.video_ids) for m in match(entries, videos)]
     assert got == [("near", ["a"]), ("none", []), ("none", []), ("ambiguous", ["d", "e"]),
                    ("exact", ["f"]), ("later", [])]
+
+
+def test_related_clean_words():
+    from worker.related import clean_words
+
+    assert clean_words("UFO", ["Flying saucer", "flying saucer", "ufo", "x", "spaceship."]) == "Flying saucer, spaceship"
+    assert clean_words("UFO", "nope") is None

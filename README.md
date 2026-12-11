@@ -489,6 +489,21 @@ and fall back to the Drive date; the video page and the video cards show it.
   changes only what differs.
 - **By hand** (admins): the pencil next to "Uploaded …" under the title, or **Add upload date**.
   A date set by hand is never changed by an import; **Clear** removes it.
+- **New videos** from the download script (x-download-videos) bring it along: the script saves
+  yt-dlp's `<name>.info.json` and sends its upload date as `uploaded_on` with `/api/ingest`.
+
+### Topic search words
+
+A topic is found by other words too: Gemini writes up to 10 search words per topic (other names,
+spellings, abbreviations and the everyday words: "UFO" → flying saucer, alien spaceship, UAP),
+so "spaceships" finds UFO on the Topics page ("also known as …") and as a topic chip above the
+search results. New topics get them with the map lookup, every half hour (one small call); for
+the existing ones, once (about $0.15 for 1,600 topics):
+
+```bash
+make related-words                # topics without search words
+make related-words ARGS=--again   # all of them again (after a prompt change)
+```
 
 
 ### Music names

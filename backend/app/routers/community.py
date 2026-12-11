@@ -181,13 +181,15 @@ def list_tags(
     rows = db.execute(
         text(
             """
-            SELECT t.id, t.name, t.slug, t.kind, count(DISTINCT vt.video_id) AS video_count
+            SELECT t.id, t.name, t.slug, t.kind, t.related, count(DISTINCT vt.video_id) AS video_count
             FROM tags t LEFT JOIN video_tags vt ON vt.tag_id = t.id
             WHERE CAST(:q AS text) IS NULL
                OR t.name ILIKE '%' || CAST(:q AS text) || '%'
                OR similarity(t.name, CAST(:q AS text)) > 0.3
+               OR to_tsvector('english', coalesce(t.related, '')) @@ plainto_tsquery('english', CAST(:q AS text))
             GROUP BY t.id
-            ORDER BY video_count DESC, t.name
+            ORDER BY (CAST(:q AS text) IS NOT NULL AND t.name ILIKE '%' || CAST(:q AS text) || '%') DESC,
+                     video_count DESC, t.name
             LIMIT :limit
             """
         ),

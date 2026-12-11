@@ -9,7 +9,7 @@ PROD    := docker compose $(if $(wildcard deploy.env),--env-file .env --env-file
 SERVICES := db keycloak api worker
 
 .DEFAULT_GOAL := help
-.PHONY: keycloak-security elements import-dates help up down restart logs ps frontend frontend-install test psql migrate shell \
+.PHONY: keycloak-security elements import-dates related-words help up down restart logs ps frontend frontend-install test psql migrate shell \
         prod-up prod-down prod-logs prod-ps release github-secrets backup backup-list restore export-data import-data cert renew backfill-dry backfill ingest worker-stop worker-start duplicates status login-theme-build login-theme-use cert-add keycloak-urls
 
 help: ## List the commands
@@ -39,6 +39,9 @@ retag: ## Summary and tags again for every analysed video, from stored data (no 
 import-dates: ## Upload dates from the channel's list: FILE=dates.docx [ARGS=--apply to store]
 	@test -f "$(FILE)" || { echo 'Usage: make import-dates FILE=<list>.docx [ARGS=--apply]'; exit 1; }
 	@docker compose exec -T api python -m app.cli import-dates $(ARGS) < "$(FILE)"
+
+related-words: ## Search words for topics not done yet ("spaceships" finds UFO) [ARGS=--again: all]
+	@docker compose exec api python -m app.cli related-words $(ARGS)
 
 elements: ## Visible elements in frames of analysed videos [ARGS=--limit 3, or --video <id>]
 	@docker compose exec api python -m app.cli elements $(ARGS)

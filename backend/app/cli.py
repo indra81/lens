@@ -277,6 +277,8 @@ def main() -> None:
     r.add_argument("--all", action="store_true", help="also videos that were analysed already")
     r.add_argument("--with-music", action="store_true",
                    help="only videos with music (to get their song lyrics; about $0.09 each)")
+    rw = sub.add_parser("related-words", help="Search words for topics (\"spaceships\" finds UFO)")
+    rw.add_argument("--again", action="store_true", help="write them again for every topic")
     el = sub.add_parser("elements", help="List the visible elements in frames of already analysed videos")
     el.add_argument("--limit", type=int, help="only this many videos (newest first)")
     el.add_argument("--video", action="append", default=[], help="only this video id (repeatable)")
@@ -301,6 +303,12 @@ def main() -> None:
         return
     if args.command == "reprocess":
         reprocess(args.all, args.with_music)
+        return
+    if args.command == "related-words":
+        from worker.related import relate_tags  # the worker's Gemini client; same image
+
+        r = relate_tags(args.again)
+        print(f"{r['done']} of {r['topics']} topics got search words  [{r['usage']}]")
         return
     if args.command == "import-dates":
         if sys.stdin.isatty():

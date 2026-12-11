@@ -75,7 +75,28 @@ def search(
              " VALUES (:sub, :name, :q, :videos, :moments)"),
         {"sub": user.sub, "name": user.name, "q": " ".join(q.split()), "videos": len(videos), "moments": len(moments)},
     )
-    return {"videos": videos, "moments": moments}
+    return {"videos": videos, "moments": moments, "topics": _topics(db, q)}
+
+
+def _topics(db: Connection, q: str, limit: int = 8) -> list[dict]:
+    """Topics with this name, or found by their search words ("spaceships" finds UFO)."""
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    rows = db.execute(
+        text(
+            """
+            SELECT t.id, t.name, t.slug, t.kind, count(DISTINCT vt.video_id) AS video_count,
+                   t.name ILIKE :like AS by_name
+            FROM tags t JOIN video_tags vt ON vt.tag_id = t.id
+            WHERE t.name ILIKE :like
+               OR to_tsvector('english', coalesce(t.related, '')) @@ plainto_tsquery('english', :q)
+            GROUP BY t.id
+            ORDER BY by_name DESC, video_count DESC
+            LIMIT :limit
+            """
+        ),
+        {"q": q, "like": like, "limit": limit},
+    ).mappings()
+    return [dict(r) for r in rows]
 
 
 def _videos(db: Connection, q: str, limit: int = 60) -> list[dict]:

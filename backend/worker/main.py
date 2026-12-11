@@ -19,6 +19,7 @@ from app.db import engine
 from app.sync import sync_drive
 from worker import dub, queue
 from worker.geocode import geocode
+from worker.related import relate_tags
 from worker.gemini import GeminiOutOfCredits
 from worker.pipeline import describe_added, process_video, refresh_video, rescan_elements, retag_video
 
@@ -70,6 +71,10 @@ def _maybe_geocode() -> None:
         geocode()
     except Exception as exc:  # noqa: BLE001 — the map can wait; video processing must not
         log.error("geocode failed: %s", exc)
+    try:
+        relate_tags()  # search words for new topics
+    except Exception as exc:  # noqa: BLE001 — same: topic search can wait
+        log.error("related words failed: %s", exc)
 
 
 def online(hosts=ONLINE_CHECK_HOSTS, timeout: float = 5) -> bool:

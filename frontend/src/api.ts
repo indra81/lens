@@ -138,9 +138,18 @@ export interface Timeline {
   earliest: number | null
   latest: number | null
 }
-export interface TagCount { id: number; name: string; slug: string; kind: string; video_count: number }
+export interface TagCount {
+  id: number; name: string; slug: string; kind: string; video_count: number
+  /** Other words people search it by, comma-separated ("flying saucer, alien spaceship" for UFO). */
+  related?: string | null
+}
 export interface TagDuplicate { a: TagCount; b: TagCount; similarity: number }
-export interface SearchResults { videos: VideoHit[]; moments: SearchHit[] }
+export interface SearchResults {
+  videos: VideoHit[]
+  moments: SearchHit[]
+  /** Topics by name or by their search words ("spaceships" finds UFO). */
+  topics: (TagCount & { by_name: boolean })[]
+}
 /** A moment found by meaning; kind is the chunk type: transcript, frame, summary or note. */
 export interface SemanticHit {
   video_id: string

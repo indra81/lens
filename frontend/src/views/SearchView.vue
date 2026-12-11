@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, formatTime, type SearchHit, type SemanticHit, type VideoHit } from '../api'
+import { api, formatTime, type SearchHit, type SearchResults, type SemanticHit, type VideoHit } from '../api'
 import ThumbCard from '../components/ThumbCard.vue'
 
 const route = useRoute()
@@ -63,6 +63,8 @@ function highlight(snippet: string): string {
   return escaped.replace(/⟦/g, '<mark>').replace(/⟧/g, '</mark>')
 }
 
+const topics = ref<SearchResults['topics']>([])
+
 // Also re-runs when a new search is made from the top bar while this page is open.
 watch(
   q,
@@ -75,6 +77,7 @@ watch(
       const result = await api.search(query)
       videos.value = result.videos
       moments.value = result.moments
+      topics.value = result.topics ?? []
     } catch (e) {
       error.value = String(e)
     } finally {
@@ -89,11 +92,25 @@ watch(
   <h1 class="page-title mb-6">Results for “{{ q }}”</h1>
   <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
   <v-skeleton-loader v-else-if="loading" type="list-item-three-line@4" />
-  <v-alert v-else-if="!videos.length && !moments.length && !relatedLoading && !related.length" type="info" variant="tonal">
+  <v-alert v-else-if="!videos.length && !moments.length && !topics.length && !relatedLoading && !related.length" type="info" variant="tonal">
     Nothing found.
   </v-alert>
 
   <template v-else>
+    <div v-if="topics.length" class="d-flex flex-wrap align-center ga-2 mb-6">
+      <span class="text-body-2 text-medium-emphasis mr-1">Topics:</span>
+      <v-chip
+        v-for="t in topics"
+        :key="t.id"
+        :to="{ path: '/', query: { tag: t.slug } }"
+        size="small"
+        variant="tonal"
+        color="primary"
+        :title="t.by_name ? undefined : `Found by a word people also use for ${t.name}`"
+      >
+        {{ t.name }}<span class="text-medium-emphasis ml-1">{{ t.video_count }}</span>
+      </v-chip>
+    </div>
     <section v-if="videos.length" class="mb-6">
       <h2 class="section-title mt-0">
         Videos <span class="text-medium-emphasis ml-2">{{ videos.length }}</span>

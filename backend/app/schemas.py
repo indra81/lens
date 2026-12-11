@@ -16,6 +16,8 @@ class IngestIn(BaseModel):
     telegram_channel: str | None = Field(default=None, max_length=200)
     telegram_message_id: int | None = None
     posted_at: datetime | None = None
+    # When the video was first published at its source (YouTube's upload date, say), if known.
+    uploaded_on: date | None = None
     md5_checksum: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     mime_type: str | None = None
     size_bytes: int | None = None

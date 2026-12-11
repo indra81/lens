@@ -40,14 +40,32 @@ const kindCounts = computed(() => {
   return c
 })
 
-const shown = computed(() => {
+// A search also finds topics by their search words (written by the AI: "spaceships" finds UFO),
+// ignoring a plural ending; those come after topics whose name matches.
+const stem = (w: string) => w.toLowerCase().replace(/(ies|es|s)$/, '')
+const search = computed(() => {
   const needle = q.value.trim().toLowerCase()
-  const list = base.value.filter(
-    (t) => (!kind.value || t.kind === kind.value) && (!needle || t.name.toLowerCase().includes(needle)),
-  )
+  const n = stem(needle)
+  const byWord = new Map<number, string>()
+  const named: TagCount[] = []
+  const related: TagCount[] = []
+  for (const t of base.value) {
+    if (kind.value && t.kind !== kind.value) continue
+    if (!needle || t.name.toLowerCase().includes(needle)) named.push(t)
+    else if (n.length >= 3 && t.related) {
+      const word = t.related.split(', ').find((w) => stem(w).includes(n) || w.toLowerCase().split(' ').some((x) => stem(x) === n))
+      if (word) {
+        related.push(t)
+        byWord.set(t.id, word)
+      }
+    }
+  }
+  const list = [...named, ...related]
   if (sort.value === 'name') list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-  return list // 'used' keeps the server's order: most videos first
+  return { list, byWord } // 'used' keeps the server's order: most videos first
 })
+const shown = computed(() => search.value.list)
+const viaWord = computed(() => search.value.byWord)   // topic id -> the search word it was found by
 
 const PAGE = 120
 const pageSize = ref(PAGE)
@@ -213,6 +231,7 @@ onMounted(() => {
               <v-icon :icon="KINDS[t.kind]?.icon ?? 'mdi-tag-outline'" :color="KINDS[t.kind]?.color" size="small" class="mr-3" />
             </template>
             <v-list-item-title class="text-body-1">{{ t.name }}</v-list-item-title>
+            <v-list-item-subtitle v-if="viaWord.get(t.id)" class="text-caption">also known as “{{ viaWord.get(t.id) }}”</v-list-item-subtitle>
             <template #append>
               <span class="text-body-2 text-medium-emphasis count">
                 {{ t.video_count }} {{ t.video_count === 1 ? 'video' : 'videos' }}

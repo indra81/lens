@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -126,6 +126,7 @@ def upsert_video(
     telegram_channel: str | None = None,
     telegram_message_id: int | None = None,
     posted_at: datetime | None = None,
+    uploaded_on: date | None = None,
     md5_checksum: str | None = None,
     mime_type: str | None = None,
     size_bytes: int | None = None,
@@ -138,9 +139,11 @@ def upsert_video(
             """
             INSERT INTO videos (drive_file_id, drive_resource_key, title, description,
                                 telegram_channel, telegram_message_id, posted_at,
+                                uploaded_on, uploaded_on_source,
                                 md5_checksum, mime_type, size_bytes, series_id, episode)
             VALUES (:drive_file_id, :drive_resource_key, coalesce(:title, ''), :description,
                     :telegram_channel, :telegram_message_id, :posted_at,
+                    CAST(:uploaded_on AS date), CASE WHEN CAST(:uploaded_on AS date) IS NULL THEN NULL ELSE 'import' END,
                     :md5_checksum, :mime_type, :size_bytes, :series_id, :episode)
             ON CONFLICT (drive_file_id) DO UPDATE SET
                 drive_resource_key  = coalesce(EXCLUDED.drive_resource_key, videos.drive_resource_key),
@@ -149,6 +152,12 @@ def upsert_video(
                 telegram_channel    = coalesce(videos.telegram_channel, EXCLUDED.telegram_channel),
                 telegram_message_id = coalesce(videos.telegram_message_id, EXCLUDED.telegram_message_id),
                 posted_at           = coalesce(videos.posted_at, EXCLUDED.posted_at),
+                -- the upload date the script read from the source; one an admin set stays
+                uploaded_on         = CASE WHEN videos.uploaded_on_source = 'manual' THEN videos.uploaded_on
+                                           ELSE coalesce(EXCLUDED.uploaded_on, videos.uploaded_on) END,
+                uploaded_on_source  = CASE WHEN videos.uploaded_on_source = 'manual' THEN 'manual'
+                                           WHEN EXCLUDED.uploaded_on IS NOT NULL THEN 'import'
+                                           ELSE videos.uploaded_on_source END,
                 md5_checksum        = coalesce(EXCLUDED.md5_checksum, videos.md5_checksum),
                 mime_type           = coalesce(EXCLUDED.mime_type, videos.mime_type),
                 size_bytes          = coalesce(EXCLUDED.size_bytes, videos.size_bytes),
@@ -167,6 +176,7 @@ def upsert_video(
             "telegram_channel": telegram_channel,
             "telegram_message_id": telegram_message_id,
             "posted_at": posted_at,
+            "uploaded_on": uploaded_on,
             "md5_checksum": md5_checksum,
             "mime_type": mime_type,
             "size_bytes": size_bytes,
