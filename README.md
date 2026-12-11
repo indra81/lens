@@ -325,13 +325,16 @@ key visuals, text on screen, tags and those section headings) and the result is 
 saved copy at no cost. The page remembers the last language picked and shows it
 automatically on videos that already have it.
 
-- Cost: about $0.01–0.04 per video and language (a 45-minute talk with 37 screens of text, into Dutch: $0.024).
 - It runs in the api container (it already has `GEMINI_API_KEY`), in parts, with progress on the page.
 - Admins see **Translate again** to replace a bad translation.
 - Add a language to the list: one line in `LANGUAGES` in `backend/app/translate.py`.
 - When the Gemini credits are used up, the page says so; nothing is saved and it can be tried again later.
-- Reprocessing a video (new transcript) drops its saved translations and dubs: they followed the
-  old transcript line by line.
+- Reprocessing a video (new transcript) makes its translations again at the end, reusing every
+  line, slide, tag and heading whose text didn't change (corrections included); only new or
+  changed text goes to Gemini. Dubs are dropped: they followed the old transcript's timing, and
+  are made again when someone asks.
+- Cost: about $0.002 a minute of video per language with Gemini 3.5 Flash (a 76-minute talk
+  into Dutch: $0.16).
 
 ## Subtitles and dubbed audio
 

@@ -777,3 +777,22 @@ def test_hide_screen_text_is_admin_only():
     app.dependency_overrides[current_user] = lambda: User("m1", "Member", frozenset({"member"}))
     assert TestClient(app).post(url).status_code == 403
     assert TestClient(app).post(url.replace("182ca367-7cc7-45fa-9ae8-f0e32444e1d7", "not-a-uuid")).status_code in (403, 422)
+
+
+def test_translation_memory_reuses_unchanged_lines():
+    from types import SimpleNamespace as S
+
+    from app.translate import _entries, memory_from, memory_key
+
+    src = {"title": "The Rescue", "summary": "A painter.", "dates": [S(id=1, event="Born")],
+           "segments": [S(text="His name is", language="en"), S(text="Ciao", language="it")],
+           "frames": [S(id=7, subject=None, description=None, has_text=True, ocr_text="WHO ARE YOU ?")],
+           "tags": [S(id=3, name="art")]}
+    content = {"title": "De Redding", "summary": "A painter.",          # summary came back untranslated
+               "segments": ["Zijn naam is", "Hallo"], "dates": {"1": "Geboren"},
+               "ocr": {"7": "WIE BEN JIJ ?"}, "tags": {"3": "kunst"}, "labels": {"transcript": "Transcript"}}
+    memory = memory_from(_entries(src), content)
+    assert memory[memory_key("his name is...")] == "Zijn naam is"   # case and punctuation don't count
+    assert memory[memory_key("Who are you?")] == "WIE BEN JIJ ?"
+    assert memory[memory_key("Born")] == "Geboren" and memory[memory_key("art")] == "kunst"
+    assert memory_key("A painter.") not in memory and memory_key("Transcript") not in memory   # asked again

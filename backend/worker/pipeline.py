@@ -131,6 +131,7 @@ class Context:
         self.new_segments: list[dict] = []
         self.new_frames: list[dict] = []
         self.refused: dict[str, list[dict]] = {}
+        self.saved_translations: list[dict] = []   # see translate.saved_translations
         self.ocr_models = "eng"   # Tesseract's -l for this video (see video_ocr_models)
 
 
@@ -633,8 +634,10 @@ def _speech_to_text(ctx: Context, piece: Path, offset: float, length: float, ref
 def transcribe(ctx: Context) -> None:
     if not ctx.merge:
         with engine.begin() as db:
-            db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
             # Saved translations and dubs follow the old transcript line by line: they go with it.
+            # What each translation said is kept, and redone at the end reusing every unchanged line.
+            ctx.saved_translations = translate.saved_translations(db, ctx.id)
+            db.execute(text("DELETE FROM transcript_segments WHERE video_id = :id"), {"id": ctx.id})
             db.execute(text("DELETE FROM video_translations WHERE video_id = :id"), {"id": ctx.id})
             db.execute(text("DELETE FROM video_dubs WHERE video_id = :id"), {"id": ctx.id})
             db.execute(text("DELETE FROM gemini_refusals WHERE video_id = :id AND step IN ('transcript', 'translation')"),
@@ -1504,6 +1507,21 @@ STEPS = [download, probe, thumbnail, extract_audio, transcribe, extract_keyframe
 REFRESH_STEPS = [download, probe, extract_audio, transcribe, extract_keyframes, analyze_frames, merge_new, embed]
 
 
+def retranslate(ctx: Context) -> None:
+    """After a reprocess: the translations the video had are made again, reusing each line that
+    didn't change (Gemini only gets new or changed text). A language a member asked for while
+    the video was being reprocessed is left to that request."""
+    for saved in ctx.saved_translations:
+        with engine.begin() as db:
+            claimed = db.execute(
+                text("INSERT INTO video_translations (video_id, lang, lang_name, requested_by)"
+                     " VALUES (:id, :lang, :name, :by) ON CONFLICT (video_id, lang) DO NOTHING RETURNING lang"),
+                {"id": ctx.id, "lang": saved["lang"], "name": saved["lang_name"], "by": saved["requested_by"]},
+            ).first()
+        if claimed:
+            translate.run(ctx.id, saved["lang"], saved["memory"])
+
+
 def process_video(video_id) -> None:
     with engine.connect() as db:
         video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
@@ -1518,6 +1536,7 @@ def process_video(video_id) -> None:
         now = _now()
         _set(ctx.id, status="ready", processed_at=now, analyzed_at=now, analysis_version=ANALYSIS_VERSION)
         log.info("video %s done: %s", ctx.id, ctx.usage)
+        retranslate(ctx)
     finally:
         shutil.rmtree(ctx.work, ignore_errors=True)  # never keep the full video on disk
 
