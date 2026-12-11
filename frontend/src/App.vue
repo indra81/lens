@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
@@ -158,5 +159,6 @@ const initials = user.name
         <span class="text-body-2 text-medium-emphasis">&copy; {{ year }}</span>
       </v-container>
     </v-footer>
+    <ConfirmDialog />
   </v-app>
 </template>

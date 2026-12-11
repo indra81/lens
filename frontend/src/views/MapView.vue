@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm } from '../confirm'
 /** The places and landmarks videos mention, on a world map. A pin per place (bigger for more
  * videos; nearby pins group when zoomed out); clicking one lists its videos, each opening at the
  * moment the place comes up. Admins can move a pin, or put a place without one on the map. */
@@ -191,7 +192,13 @@ async function placeAt(latlng: L.LatLng) {
 
 async function takeOff() {
   if (!selected.value) return
-  if (!confirm(`Take "${selected.value.name}" off the map? It stays off until you place it again.`)) return
+  const ok = await askConfirm({
+    title: `Take “${selected.value.name}” off the map?`,
+    text: 'It stays off until you place it again.',
+    confirmText: 'Take off',
+    icon: 'mdi-map-marker-remove-outline',
+  })
+  if (!ok || !selected.value) return
   try {
     await api.removePlace(selected.value.id)
     adminNote.value = 'Taken off the map.'

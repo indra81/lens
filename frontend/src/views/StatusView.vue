@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm } from '../confirm'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, type AuditEntry, type ProcessingStatus, type RefusalVideo, type RefusedPassage, type FixPart, type FixSuggestion, type SearchLog } from '../api'
 import { currentUser } from '../auth'
@@ -128,7 +129,16 @@ async function closeFix(f: FixSuggestion) {
 }
 
 async function reprocessRefused(id: string) {
-  if (!confirm("Reprocess from scratch? This deletes the video's translations, dubs and corrected lines.")) return
+  const ok = await askConfirm({
+    title: 'Reprocess this video from scratch?',
+    text: 'The whole analysis runs again. This deletes:',
+    items: ['Its translations', 'Its dubs (spoken translations)', 'Lines corrected by hand'],
+    note: 'Screenshots members added stay.',
+    confirmText: 'Reprocess',
+    icon: 'mdi-refresh',
+    danger: true,
+  })
+  if (!ok) return
   await api.reprocess(id)
   await load()
 }

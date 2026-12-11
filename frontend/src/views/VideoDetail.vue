@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm } from '../confirm'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, formatDay, formatTime, formatWhen, type DubList, type FixPart, type Frame, type Translation, type TranslationLineGroup, type TranslationList, type VideoDate, type VideoDetail } from '../api'
@@ -288,8 +289,16 @@ async function scanElements() {
 }
 
 async function reprocessVideo() {
-  if (!confirm('Reprocess this video from scratch? Its transcript is made again, and its translations, dubs '
-    + 'and corrected lines are deleted. Members can pick a language again afterwards.')) return
+  const ok = await askConfirm({
+    title: 'Reprocess this video from scratch?',
+    text: 'The whole analysis runs again: transcript, screenshots and topics are made anew. This deletes:',
+    items: ['Its translations', 'Its dubs (spoken translations)', 'Lines corrected by hand'],
+    note: 'Screenshots members added stay. Members can pick a language again once it is done.',
+    confirmText: 'Reprocess',
+    icon: 'mdi-refresh',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await api.reprocess(props.id)
     refreshNote.value = 'reprocess queued'
@@ -611,7 +620,14 @@ async function saveShot() {
 }
 
 async function removeShot(f: Frame) {
-  if (!confirm(`Remove the screenshot at ${formatTime(f.t_s)}?`)) return
+  const ok = await askConfirm({
+    title: `Remove the screenshot at ${formatTime(f.t_s)}?`,
+    text: 'It disappears from this video and from search.',
+    confirmText: 'Remove',
+    icon: 'mdi-image-remove-outline',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await api.removeFrame(props.id, f.id)
     video.value = await api.video(props.id)
