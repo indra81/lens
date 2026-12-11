@@ -619,6 +619,24 @@ async function saveShot() {
   }
 }
 
+// Admins: take a misread screenshot (scribbles copied as letters) out of "Text on screen".
+async function hideText(f: Frame) {
+  const ok = await askConfirm({
+    title: `Hide the text at ${formatTime(f.t_s)}?`,
+    text: 'The screenshot leaves "Text on screen"; it stays in the video\'s screenshots and its description stays searchable.',
+    note: 'Reprocessing the video reads the frame again.',
+    confirmText: 'Hide',
+    icon: 'mdi-eye-off-outline',
+  })
+  if (!ok) return
+  try {
+    await api.hideScreenText(props.id, f.id)
+    video.value = await api.video(props.id)
+  } catch (e) {
+    refreshNote.value = String(e)
+  }
+}
+
 async function removeShot(f: Frame) {
   const ok = await askConfirm({
     title: `Remove the screenshot at ${formatTime(f.t_s)}?`,
@@ -1303,8 +1321,18 @@ onUnmounted(() => {
               <v-card-text class="pa-2 text-body-2">
                 <v-chip size="x-small" variant="tonal" color="primary" class="mr-1">{{ formatTime(f.t_s) }}</v-chip>
                 <span class="clamp-4" dir="auto">{{ ocrText(f) }}</span>
-                <div v-if="me.isAdmin && shown?.ocr?.[f.id]" class="text-right">
+                <div v-if="me.isAdmin" class="text-right">
                   <v-btn
+                    size="x-small"
+                    variant="text"
+                    prepend-icon="mdi-eye-off-outline"
+                    title="Not readable text: take this screenshot out of Text on screen"
+                    @click.stop="hideText(f)"
+                  >
+                    Hide
+                  </v-btn>
+                  <v-btn
+                    v-if="shown?.ocr?.[f.id]"
                     size="x-small"
                     variant="text"
                     prepend-icon="mdi-pencil-outline"

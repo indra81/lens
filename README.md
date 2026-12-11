@@ -379,6 +379,9 @@ songs. What the worker does instead, and records in `gemini_refusals` for the ad
   **Cloud Speech-to-Text API** in the service account's project; about $0.016 a minute, so a
   fraction of a cent per gap. `SPEECH_FALLBACK=off` turns it off (the stretch is then left out).
 - **Text on screen**: a refused slide is read with Tesseract.
+- **Hide** (admins) on a "Text on screen" entry takes out text that was misread, such as scribbles
+  copied as letters. The screenshot and its description stay; a reprocess reads the frame again.
+  Gemini is also told to leave out writing it can't actually read.
 - **Translation**: a line Gemini won't translate keeps its original language; correct it with
   the pencil on the video page (that also takes it off the list). Gemini also tends to hand back
   quoted lines in another language (Italian, Spanish) unchanged: those are asked again plainly,
@@ -444,8 +447,10 @@ starts at the beginning and offers **Mark as not watched**. Each member only see
 The analysis keeps a frame at each scene change (at most one every 2 s, at least one every 20 s;
 up to 5 a minute), plus frames where **new text appears** over the same picture (a name card on a
 portrait changes too few pixels to count as a scene change): the skipped keyframes are read locally
-with Tesseract and kept when new words show up (English letters; a third of the frame limit at
-most). Gemini describes each: one sentence, the text on screen, the key visual, and
+with Tesseract and kept when new words show up (a third of the frame limit at most). Tesseract
+reads Latin, Greek and Cyrillic writing in every video, plus the scripts of the languages spoken in
+it or written in its title (Arabic, Hebrew, Hindi, Chinese, Japanese... up to three more); small
+frames (480p) are also read enlarged. Gemini describes each: one sentence, the text on screen, the key visual, and
 a list of **visible elements** (objects, symbols, logos, artworks, animals, small background
 details). Search covers all of it, so a word nobody says or writes ("owl statue", "cigarette")
 still finds the moment, shown as **Shown** in the results.

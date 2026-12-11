@@ -164,6 +164,7 @@ const ACTIONS: Record<string, string> = {
   'video.date': 'Set an upload date',
   'video.elements': 'Scanned for visible elements',
   'frame.remove': 'Removed a screenshot',
+  'frame.hide_text': 'Hid misread text on screen',
   'music.rename': 'Renamed song',
   'tag.distinct': 'Marked topics as different',
   'video.reprocess': 'Reprocessed a video',

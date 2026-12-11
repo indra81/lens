@@ -15,7 +15,9 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -54,6 +56,35 @@ FRAME_DUPLICATE_BITS = 6     # frames whose perceptual hashes differ by fewer bi
 FRAME_TEXT_MIN_CONF = 75
 FRAME_TEXT_MIN_CHANGE = 0.01  # share of pixels that must change before a frame is read at all
 FRAME_TEXT_SHARE = 3          # text frames take at most a third of the frame limit
+
+# Which writing systems Tesseract reads. Its script models cover every language written in them
+# (Latin: English, Spanish, Dutch, Romanian...). Reading all 32 at once takes ~4 s a frame, so
+# every frame is read in these three (~0.25 s), plus the scripts of the languages the video
+# speaks and of its title (Arabic for an Arabic video, say), at most OCR_MAX_EXTRA of them.
+OCR_BASE_SCRIPTS = ["Latin", "Greek", "Cyrillic"]
+OCR_MAX_EXTRA = 3
+# Spoken language (ISO 639-1, from the transcript) -> script models.
+LANGUAGE_SCRIPTS = {
+    "ar": ["Arabic"], "fa": ["Arabic"], "ur": ["Arabic"], "ps": ["Arabic"], "ug": ["Arabic"],
+    "he": ["Hebrew"], "yi": ["Hebrew"],
+    "hi": ["Devanagari"], "mr": ["Devanagari"], "ne": ["Devanagari"], "sa": ["Devanagari"],
+    "bn": ["Bengali"], "as": ["Bengali"], "pa": ["Gurmukhi"], "gu": ["Gujarati"], "or": ["Oriya"],
+    "ta": ["Tamil"], "te": ["Telugu"], "kn": ["Kannada"], "ml": ["Malayalam"], "si": ["Sinhala"],
+    "th": ["Thai"], "lo": ["Lao"], "km": ["Khmer"], "my": ["Myanmar"], "bo": ["Tibetan"],
+    "ka": ["Georgian"], "hy": ["Armenian"], "am": ["Ethiopic"], "ti": ["Ethiopic"], "dv": ["Thaana"],
+    "zh": ["HanS", "HanT"], "ja": ["Japanese"], "ko": ["Hangul"], "vi": ["Vietnamese"],
+    "iu": ["Canadian_Aboriginal"], "cr": ["Canadian_Aboriginal"], "chr": ["Cherokee"], "syr": ["Syriac"],
+}
+# First word of a character's Unicode name -> script model (for titles and descriptions).
+UNICODE_SCRIPTS = {
+    "ARABIC": ["Arabic"], "HEBREW": ["Hebrew"], "DEVANAGARI": ["Devanagari"], "BENGALI": ["Bengali"],
+    "GURMUKHI": ["Gurmukhi"], "GUJARATI": ["Gujarati"], "ORIYA": ["Oriya"], "TAMIL": ["Tamil"],
+    "TELUGU": ["Telugu"], "KANNADA": ["Kannada"], "MALAYALAM": ["Malayalam"], "SINHALA": ["Sinhala"],
+    "THAI": ["Thai"], "LAO": ["Lao"], "KHMER": ["Khmer"], "MYANMAR": ["Myanmar"], "TIBETAN": ["Tibetan"],
+    "GEORGIAN": ["Georgian"], "ARMENIAN": ["Armenian"], "ETHIOPIC": ["Ethiopic"], "THAANA": ["Thaana"],
+    "CJK": ["HanS", "HanT"], "HIRAGANA": ["Japanese"], "KATAKANA": ["Japanese"], "HANGUL": ["Hangul"],
+    "SYRIAC": ["Syriac"], "CHEROKEE": ["Cherokee"], "CANADIAN": ["Canadian_Aboriginal"],
+}
 # Long videos keep this many frames, spread evenly: 150, or 5 a minute if that is more (a 76-minute
 # talk of scrolling text slides had ~600 distinct frames, and 150 skipped its first minute of slides).
 MAX_FRAMES = 150
@@ -100,6 +131,7 @@ class Context:
         self.new_segments: list[dict] = []
         self.new_frames: list[dict] = []
         self.refused: dict[str, list[dict]] = {}
+        self.ocr_models = "eng"   # Tesseract's -l for this video (see video_ocr_models)
 
 
 def _set(video_id: str, **fields) -> None:
@@ -166,10 +198,75 @@ def changed_share(a: Image.Image, b: Image.Image, size=(160, 90), threshold: int
 TEXT_WORD = re.compile(r"[^\W\d_]{3,}")
 
 
-def ocr_words(path: Path) -> set[str]:
-    """Words of 3+ letters Tesseract reads on a frame with FRAME_TEXT_MIN_CONF confidence."""
+@lru_cache
+def installed_ocr_models() -> frozenset[str]:
     try:
-        r = subprocess.run(["tesseract", str(path), "-", "-l", "eng", "--psm", "11", "tsv"],
+        r = subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return frozenset()
+    return frozenset(r.stdout.split()[1:])   # after "List of available languages in ...:"
+
+
+def scripts_in(text_: str | None) -> list[str]:
+    """Script models for the non-Latin writing in a text ("Ιωάννης" -> none extra; Arabic -> Arabic)."""
+    found: list[str] = []
+    for ch in text_ or "":
+        if ch.isalpha() and ord(ch) > 0x24F:
+            for model in UNICODE_SCRIPTS.get(unicodedata.name(ch, "").split(" ")[0], []):
+                if model not in found:
+                    found.append(model)
+    return found
+
+
+def ocr_models(languages, *texts: str | None, installed: frozenset[str] | None = None) -> str:
+    """Tesseract's -l for a video: the base scripts, plus those of its spoken languages and of the
+    writing in its title and description; only models that are installed ("eng" without them)."""
+    installed = installed_ocr_models() if installed is None else installed
+    extra: list[str] = []
+    for lang in languages:
+        extra += LANGUAGE_SCRIPTS.get((lang or "").lower().split("-")[0], [])
+    for t in texts:
+        extra += scripts_in(t)
+    extra = [m for m in dict.fromkeys(extra) if m not in OCR_BASE_SCRIPTS][:OCR_MAX_EXTRA]
+    models = [m for m in OCR_BASE_SCRIPTS + extra if m in installed]
+    return "+".join(models) if "Latin" in models else "eng"
+
+
+def video_ocr_models(ctx: "Context") -> str:
+    """ocr_models for this video: languages from its transcript (stored, or just made)."""
+    with engine.connect() as db:
+        stored = db.execute(text("SELECT DISTINCT language FROM transcript_segments WHERE video_id = :id"),
+                            {"id": ctx.id}).scalars().all()
+    spoken = set(stored) | {s.get("language") for s in ctx.new_segments}
+    return ocr_models(sorted(x for x in spoken if x), ctx.video.get("title"), ctx.video.get("description"))
+
+
+OCR_SMALL_WIDTH = 1000  # narrower frames (480p videos) are also read at twice the size
+
+
+def ocr_words(path: Path, models: str = "eng") -> set[str]:
+    """Words of 3+ letters Tesseract reads on a frame with FRAME_TEXT_MIN_CONF confidence. A small
+    frame is read at its own size and at twice it: either one alone misses text (in a 480p video
+    the Greek "Ιωάννης" was read at 49% as it is and 96% enlarged; "His name is" only as it is)."""
+    words = _ocr_words(path, models)
+    try:
+        with Image.open(path) as img:
+            if img.width >= OCR_SMALL_WIDTH:
+                return words
+            big = path.with_name(path.stem + "-x2.png")
+            img.convert("L").resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS).save(big)
+    except OSError as exc:
+        log.warning("enlarged copy of %s failed: %s", path.name, exc)
+        return words
+    try:
+        return words | _ocr_words(big, models)
+    finally:
+        big.unlink(missing_ok=True)
+
+
+def _ocr_words(path: Path, models: str) -> set[str]:
+    try:
+        r = subprocess.run(["tesseract", str(path), "-", "-l", models, "--psm", "11", "tsv"],
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("tesseract failed: %s", exc)
@@ -337,10 +434,11 @@ def extract_keyframes(ctx: Context) -> None:
             continue
         kept.append(kf)
         last_hash = h
+    ctx.ocr_models = video_ocr_models(ctx)
     text_frames = find_text_frames(ctx, kept)
     ctx.keyframes = with_text_frames(kept, text_frames, frame_limit(ctx.duration))
-    log.info("keyframes: %d decoded, %d distinct, %d with new text, %d kept",
-             len(frames), len(kept), len(text_frames), len(ctx.keyframes))
+    log.info("keyframes: %d decoded, %d distinct, %d with new text (%s), %d kept",
+             len(frames), len(kept), len(text_frames), ctx.ocr_models, len(ctx.keyframes))
 
 
 def find_text_frames(ctx: Context, kept: list[Keyframe]) -> list[Keyframe]:
@@ -376,8 +474,8 @@ def find_text_frames(ctx: Context, kept: list[Keyframe]) -> list[Keyframe]:
         if ref_img is None or is_blank(img) or changed_share(ref_img, img) < FRAME_TEXT_MIN_CHANGE:
             continue
         if ref_words is None:
-            ref_words = ocr_words(ref.path)
-        words = ocr_words(kf.path)
+            ref_words = ocr_words(ref.path, ctx.ocr_models)
+        words = ocr_words(kf.path, ctx.ocr_models)
         if has_new_text(ref_words, words):
             found.append(kf)
             ref, ref_img, ref_words = kf, img, words
@@ -623,8 +721,11 @@ FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
   false when the only text is burned-in subtitles of what is being said, TV channel or programme
   logos (FOX NEWS, C-SPAN), LIVE / BREAKING NEWS labels, clocks, watermarks, or the buttons and
   menus of a video player. A news headline or name caption next to such a logo does count.
+  Also false when you can't actually read it: scribbles, illegible handwriting, made-up symbols
+  or letters, text too small or blurred to make out. Describe such writing instead.
 - ocr_text: when has_text, the text exactly as shown (keep the original language; add an English
-  translation in [brackets] if it is not English). Otherwise "".
+  translation in [brackets] if it is not English). Only what you can read: never guess letters
+  or fill in characters. Otherwise "".
 - description: one plain English sentence on what is shown: people (name them only if a caption
   or text names them, or they are clearly a well-known public figure), place, landmark,
   objects, what is happening.
@@ -685,9 +786,9 @@ def tidy_ocr(raw: str) -> str:
     return "\n\n".join(out)
 
 
-def _tesseract(path: Path) -> str:
+def _tesseract(path: Path, models: str = "eng") -> str:
     try:
-        r = subprocess.run(["tesseract", str(path), "-", "-l", "eng", "--psm", "3"],
+        r = subprocess.run(["tesseract", str(path), "-", "-l", models, "--psm", "3"],
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.warning("tesseract failed: %s", exc)
@@ -706,10 +807,10 @@ def high_contrast(img: Image.Image) -> Image.Image:
     return ImageEnhance.Contrast(grey).enhance(2.2)
 
 
-def read_text_locally(path: Path) -> str:
-    """The text on a frame, read by Tesseract (English); when that finds nothing, again on a
-    high-contrast copy. Empty when there is none or it fails."""
-    words = _tesseract(path)
+def read_text_locally(path: Path, models: str = "eng") -> str:
+    """The text on a frame, read by Tesseract (in the video's scripts, see video_ocr_models); when
+    that finds nothing, again on a high-contrast copy. Empty when there is none or it fails."""
+    words = _tesseract(path, models)
     if words:
         return words
     try:
@@ -720,13 +821,13 @@ def read_text_locally(path: Path) -> str:
         log.warning("high-contrast copy of %s failed: %s", path.name, exc)
         return ""
     try:
-        return _tesseract(enhanced)
+        return _tesseract(enhanced, models)
     finally:
         enhanced.unlink(missing_ok=True)
 
 
 def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = "",
-                     refused: list[dict] | None = None) -> list[tuple[Keyframe, dict]]:
+                     refused: list[dict] | None = None, ocr: str = "eng") -> list[tuple[Keyframe, dict]]:
     """Gemini's description of each frame of the batch. A refused batch (recitation of a quoted
     passage, say) is split and asked again, so one slide can't drop eleven others; a single
     refused frame is asked again for a paraphrase of its text, then read with Tesseract."""
@@ -739,13 +840,13 @@ def _describe_frames(batch: list[Keyframe], usage: gemini.Usage, extra: str = ""
     except gemini.GeminiRefused as exc:
         if len(batch) > 1:
             mid = len(batch) // 2
-            return (_describe_frames(batch[:mid], usage, extra, refused)
-                    + _describe_frames(batch[mid:], usage, extra, refused))
+            return (_describe_frames(batch[:mid], usage, extra, refused, ocr)
+                    + _describe_frames(batch[mid:], usage, extra, refused, ocr))
         if not extra:
-            return _describe_frames(batch, usage, PARAPHRASE_SCREEN_TEXT, refused)
+            return _describe_frames(batch, usage, PARAPHRASE_SCREEN_TEXT, refused, ocr)
         # Still declined (even a summary is: the check blocks the image, not the wording):
         # read the text locally instead.
-        words = read_text_locally(batch[0].path)
+        words = read_text_locally(batch[0].path, ocr)
         log.warning("frame %s: %s; read %d characters with Tesseract",
                     mmss(batch[0].t_s), exc, len(words))
         if refused is not None:
@@ -773,7 +874,8 @@ def analyze_frames(ctx: Context) -> None:
     rows: list[dict] = []
     seen_subjects: set[str] = set()
     for b in range(0, len(ctx.keyframes), FRAMES_PER_CALL):
-        for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage, refused=refused):
+        for kf, f in _describe_frames(ctx.keyframes[b:b + FRAMES_PER_CALL], ctx.usage, refused=refused,
+                                      ocr=ctx.ocr_models):
             ocr = (f.get("ocr_text") or "").strip()
             has_text = bool(f.get("has_text")) and bool(ocr)
             subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
@@ -1395,10 +1497,11 @@ def merge_new(ctx: Context) -> None:
              len(seg_ids), len(frame_ids), ", ".join(changed) or "none")
 
 
-STEPS = [download, probe, thumbnail, extract_audio, extract_keyframes, transcribe,
+# Keyframes after the transcript: its languages choose the scripts the frames are read in.
+STEPS = [download, probe, thumbnail, extract_audio, transcribe, extract_keyframes,
          analyze_frames, identify_music, summarize_and_tag, embed]
 # A refresh keeps the summary, tags, music and key visuals; it adds new lines and slides.
-REFRESH_STEPS = [download, probe, extract_audio, extract_keyframes, transcribe, analyze_frames, merge_new, embed]
+REFRESH_STEPS = [download, probe, extract_audio, transcribe, extract_keyframes, analyze_frames, merge_new, embed]
 
 
 def process_video(video_id) -> None:

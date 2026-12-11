@@ -97,6 +97,22 @@ def set_uploaded_on(video_id: UUID, body: UploadedOn, db: Connection = Depends(g
     return {"uploaded_on": body.uploaded_on}
 
 
+@router.post("/videos/{video_id}/frames/{frame_id}/hide-text", status_code=204)
+def hide_screen_text(video_id: UUID, frame_id: int, db: Connection = Depends(get_db),
+                     user: User = Depends(require("admin"))):
+    """Takes a screenshot out of "Text on screen" (text the AI misread, scribbles it tried to
+    copy). The screenshot and its description stay; a reprocess reads the frame again."""
+    row = db.execute(
+        text("UPDATE frames f SET has_text = false FROM videos v WHERE f.id = :fid AND f.video_id = :vid"
+             " AND v.id = f.video_id AND f.has_text RETURNING v.title, f.t_s, left(f.ocr_text, 80) AS ocr"),
+        {"fid": frame_id, "vid": video_id},
+    ).first()
+    if not row:
+        raise HTTPException(404, "No text on screen for this screenshot")
+    audit.record(db, user, "frame.hide_text", f"\"{row.title}\" at {int(row.t_s) // 60}:{int(row.t_s) % 60:02d}",
+                 video_id=video_id, frame_id=frame_id, text=row.ocr)
+
+
 @router.post("/videos/{video_id}/elements")
 def scan_elements(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
     """Queues the visible-elements scan for one video analysed before frames listed them."""
