@@ -18,7 +18,9 @@ def claim(worker_id: str) -> dict | None:
                 WHERE id = (
                     SELECT id FROM jobs
                     WHERE status = 'queued' AND run_after <= now()
-                    ORDER BY run_after, id
+                    -- A screenshot a member just added first (seconds); the library-wide
+                    -- element rescan last, so new videos aren't held up behind it.
+                    ORDER BY CASE kind WHEN 'describe' THEN 0 WHEN 'elements' THEN 2 ELSE 1 END, run_after, id
                     FOR UPDATE SKIP LOCKED
                     LIMIT 1
                 )

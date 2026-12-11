@@ -39,6 +39,16 @@ export interface Frame {
   /** A notable thing the frame shows ("Great Sphinx of Giza"), with its kind; null otherwise. */
   subject: string | null
   subject_kind: string | null
+  /** Things visible in the frame, comma-separated ("owl statue, Eye of Providence"). */
+  elements: string | null
+  /** 'member': a screenshot a member added (with their note), 'ai': from the analysis. */
+  source: 'ai' | 'member'
+  note: string | null
+  added_by_name: string | null
+  added_at: string | null
+  /** Gemini has looked at it (an added screenshot waits a minute or so). */
+  described: boolean
+  can_remove: boolean
 }
 
 /** Tags as a network: linked when they appear on the same videos. */
@@ -338,6 +348,9 @@ export const api = {
   tags: (q?: string) => request<(Tag & { video_count: number })[]>('GET', `/api/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   addTag: (videoId: string, name: string, t_s?: number) => request<Tag>('POST', `/api/videos/${videoId}/tags`, { name, t_s }),
   removeTag: (videoId: string, tagId: number) => request<void>('DELETE', `/api/videos/${videoId}/tags/${tagId}`),
+  addFrame: (videoId: string, t_s: number, note: string | null, image: string) =>
+    request<{ id: number; screenshot_url: string }>('POST', `/api/videos/${videoId}/frames`, { t_s, note, image }),
+  removeFrame: (videoId: string, frameId: number) => request<void>('DELETE', `/api/videos/${videoId}/frames/${frameId}`),
   addNote: (videoId: string, body: string, t_s?: number) => request<Note>('POST', `/api/videos/${videoId}/notes`, { body, t_s }),
   deleteNote: (noteId: number) => request<void>('DELETE', `/api/notes/${noteId}`),
   music: () => request<Song[]>('GET', '/api/music'),

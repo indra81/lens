@@ -20,7 +20,8 @@ const newNote = ref('')
 const noteAtTime = ref(true)
 const busy = ref(false)
 
-const screenshots = computed(() => video.value?.frames.filter((f) => f.has_text && f.screenshot_url) ?? [])
+const screenshots = computed(() => video.value?.frames.filter((f) => f.source === 'ai' && f.has_text && f.screenshot_url) ?? [])
+const addedShots = computed(() => video.value?.frames.filter((f) => f.source === 'member' && f.screenshot_url) ?? [])
 
 // Key visuals: the first sighting of each notable thing (statue, landmark, place...), with a screenshot.
 const VISUAL_KINDS: Record<string, { label: string; icon: string }> = {
@@ -33,7 +34,7 @@ const VISUAL_KINDS: Record<string, { label: string; icon: string }> = {
   event: { label: 'Historical events', icon: 'mdi-history' },
   symbol: { label: 'Symbols & hidden motifs', icon: 'mdi-eye-outline' },
 }
-const keyVisuals = computed(() => video.value?.frames.filter((f) => f.subject && f.screenshot_url) ?? [])
+const keyVisuals = computed(() => video.value?.frames.filter((f) => f.source === 'ai' && f.subject && f.screenshot_url) ?? [])
 const visualKinds = computed(() => [...new Set(keyVisuals.value.map((f) => f.subject_kind!))])
 const visualKind = ref<string | null>(null)  // filter; null = all
 const shownVisuals = computed(() =>
@@ -456,6 +457,7 @@ async function load() {
     loadDubs().catch(() => {})
     video.value = v
     streamUrl.value = s.url
+    pollAdded()  // an added screenshot still being described
     const t = Number(route.query.t)
     if (t > 0) {
       await nextTick()
@@ -535,6 +537,73 @@ async function renewStream() {
   }
 }
 
+// Add screenshot: the frame on screen now, taken in the browser (the video is served by this
+// site, so the canvas may read it), saved with an optional note; Gemini describes it shortly.
+const shot = ref<{ t: number; image: string; note: string } | null>(null)
+const shotSaving = ref(false)
+const shotError = ref('')
+
+function takeShot() {
+  const p = player.value
+  if (!p || !p.videoWidth) {
+    error.value = 'Start the video first, then pause where the screenshot should be.'
+    return
+  }
+  p.pause()
+  const scale = Math.min(1, 1280 / p.videoWidth)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(p.videoWidth * scale)
+  canvas.height = Math.round(p.videoHeight * scale)
+  try {
+    canvas.getContext('2d')!.drawImage(p, 0, 0, canvas.width, canvas.height)
+    let image = canvas.toDataURL('image/jpeg', 0.85)
+    if (image.length > 950_000) image = canvas.toDataURL('image/jpeg', 0.6)
+    shot.value = { t: p.currentTime, image, note: '' }
+    shotError.value = ''
+  } catch (e) {
+    error.value = `This browser would not take the screenshot (${e}).`
+  }
+}
+
+async function saveShot() {
+  if (!shot.value) return
+  shotSaving.value = true
+  shotError.value = ''
+  try {
+    await api.addFrame(props.id, shot.value.t, shot.value.note.trim() || null, shot.value.image)
+    shot.value = null
+    video.value = await api.video(props.id)
+    pollAdded()
+  } catch (e) {
+    shotError.value = String(e)
+  } finally {
+    shotSaving.value = false
+  }
+}
+
+async function removeShot(f: Frame) {
+  if (!confirm(`Remove the screenshot at ${formatTime(f.t_s)}?`)) return
+  try {
+    await api.removeFrame(props.id, f.id)
+    video.value = await api.video(props.id)
+  } catch (e) {
+    error.value = String(e)
+  }
+}
+
+// An added screenshot is described by the worker within a minute or two: look again until it is.
+let addedTimer: ReturnType<typeof setTimeout> | undefined
+function pollAdded(tries = 12) {
+  clearTimeout(addedTimer)
+  if (!tries || !addedShots.value.some((f) => !f.described)) return
+  addedTimer = setTimeout(async () => {
+    try {
+      video.value = await api.video(props.id)
+    } catch { /* next try */ }
+    pollAdded(tries - 1)
+  }, 15000)
+}
+
 function seek(t: number) {
   if (!player.value) return
   player.value.currentTime = t
@@ -593,6 +662,7 @@ onUnmounted(() => {
   window.removeEventListener('pagehide', onPageHide)
   clearTimeout(pollTimer)
   clearTimeout(dubTimer)
+  clearTimeout(addedTimer)
   audioCtx?.close().catch(() => {})
 })
 </script>
@@ -655,7 +725,8 @@ onUnmounted(() => {
         </v-btn>
       </v-sheet>
 
-      <div v-if="resumedFrom !== null || watchedIt" class="text-caption text-medium-emphasis mt-2">
+      <div class="d-flex flex-wrap align-center ga-2 mt-2">
+      <div v-if="resumedFrom !== null || watchedIt" class="text-caption text-medium-emphasis flex-grow-1">
         <template v-if="resumedFrom !== null">
           <v-icon icon="mdi-history" size="x-small" /> Continuing where you left off ({{ formatTime(resumedFrom) }}).
           <a href="#" class="text-primary" @click.prevent="startOver">Start from the beginning</a>
@@ -664,6 +735,18 @@ onUnmounted(() => {
           <v-icon icon="mdi-check" size="x-small" /> You've watched this.
           <a href="#" class="text-primary" @click.prevent="markNotWatched">Mark as not watched</a>
         </template>
+      </div>
+        <v-btn
+          v-if="video.status === 'ready'"
+          class="ml-auto"
+          size="small"
+          variant="text"
+          prepend-icon="mdi-camera-plus-outline"
+          title="Pause where something is shown that the screenshots below miss, then add it"
+          @click="takeShot"
+        >
+          Add screenshot
+        </v-btn>
       </div>
       <h1 class="text-h5 content-title mt-4 mb-1 editable" dir="auto">
         {{ shown?.title || video.title || 'Untitled' }}
@@ -904,6 +987,61 @@ onUnmounted(() => {
         </v-row>
       </template>
 
+      <template v-if="addedShots.length">
+        <h2 class="section-title"><v-icon icon="mdi-camera-plus-outline" class="mr-2" />Added screenshots</h2>
+        <v-row dense>
+          <v-col v-for="f in addedShots" :key="f.id" cols="12" sm="6" md="4">
+            <v-card variant="flat" border class="h-100" @click="enlarged = f">
+              <v-img :src="f.screenshot_url!" :alt="f.note ?? f.description ?? ''" aspect-ratio="16/9" cover />
+              <v-card-text class="pa-2 text-body-2">
+                <div class="d-flex align-center ga-1">
+                  <v-chip size="x-small" variant="tonal" color="primary" @click.stop="seek(f.t_s)">{{ formatTime(f.t_s) }}</v-chip>
+                  <span class="text-caption text-medium-emphasis text-truncate">by {{ f.added_by_name ?? 'a member' }}</span>
+                  <v-spacer />
+                  <v-btn
+                    v-if="f.can_remove"
+                    icon="mdi-delete-outline"
+                    size="x-small"
+                    variant="text"
+                    title="Remove this screenshot"
+                    @click.stop="removeShot(f)"
+                  />
+                </div>
+                <div v-if="f.note" class="font-weight-medium mt-1 clamp-2" dir="auto">{{ f.note }}</div>
+                <div v-if="f.described" class="text-medium-emphasis clamp-2" dir="auto">{{ visualNote(f) }}</div>
+                <div v-else class="text-caption text-medium-emphasis"><v-icon icon="mdi-progress-clock" size="x-small" /> Being described…</div>
+              </v-card-text>
+            </v-card>
+          </v-col>
+        </v-row>
+      </template>
+
+      <v-dialog :model-value="!!shot" max-width="720" @update:model-value="(v) => !v && (shot = null)">
+        <v-card v-if="shot" title="Add screenshot">
+          <v-img :src="shot.image" max-height="50vh" contain class="bg-black" />
+          <v-card-text>
+            <p class="text-body-2 text-medium-emphasis mb-3">
+              At {{ formatTime(shot.t) }}. The AI describes it like the other screenshots, so it can be found in search.
+            </p>
+            <v-text-field
+              v-model="shot.note"
+              label="What does it show? (optional)"
+              placeholder="e.g. Eye of Providence on the wall behind him"
+              counter="300"
+              maxlength="300"
+              autofocus
+              @keyup.enter="saveShot"
+            />
+            <v-alert v-if="shotError" type="error" variant="tonal" density="compact">{{ shotError }}</v-alert>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="shot = null">Cancel</v-btn>
+            <v-btn color="primary" variant="flat" :loading="shotSaving" @click="saveShot">Add</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
       <v-dialog :model-value="!!lineEdit" max-width="720" @update:model-value="lineEdit = null">
         <v-card v-if="lineEdit">
           <v-card-title class="text-subtitle-1">Correct the translation</v-card-title>
@@ -1033,8 +1171,8 @@ onUnmounted(() => {
         <v-card v-if="enlarged">
           <v-img :src="enlarged.screenshot_url!" :alt="enlarged.subject ?? ''" max-height="75vh" contain />
           <v-card-text class="d-flex flex-wrap align-center ga-2">
-            <v-icon :icon="VISUAL_KINDS[enlarged.subject_kind!]?.icon" />
-            <span class="text-subtitle-1 font-weight-medium" dir="auto">{{ visualName(enlarged) }}</span>
+            <v-icon v-if="enlarged.subject_kind" :icon="VISUAL_KINDS[enlarged.subject_kind]?.icon" />
+            <span class="text-subtitle-1 font-weight-medium" dir="auto">{{ enlarged.note || visualName(enlarged) }}</span>
             <span class="text-medium-emphasis" dir="auto">{{ visualNote(enlarged) }}</span>
           </v-card-text>
           <v-card-actions>

@@ -150,6 +150,8 @@ const ACTIONS: Record<string, string> = {
   'note.delete': 'Deleted a note',
   'tag.remove': 'Removed a topic',
   'tag.merge': 'Merged topics',
+  'frame.add': 'Added a screenshot',
+  'frame.remove': 'Removed a screenshot',
   'music.rename': 'Renamed song',
   'tag.distinct': 'Marked topics as different',
   'video.reprocess': 'Reprocessed a video',

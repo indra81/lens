@@ -136,6 +136,29 @@ def reprocess(everything: bool, with_music: bool = False) -> None:
     print(f"{len(ids)} videos to analyse, {queued} newly queued (the rest were already in the queue)")
 
 
+def elements(limit: int | None, video_ids: list[str]) -> None:
+    """Queues videos analysed before frames listed their visible elements (job kind "elements":
+    the video is downloaded again and only the elements are asked for; newest videos first)."""
+    sql = ("SELECT v.id FROM videos v WHERE v.removed_at IS NULL AND v.duplicate_of IS NULL"
+           " AND EXISTS (SELECT 1 FROM frames f WHERE f.video_id = v.id AND f.source = 'ai'"
+           " AND f.elements_at IS NULL)")
+    params: dict = {}
+    if video_ids:
+        sql += " AND v.id::text = ANY(:ids)"
+        params["ids"] = video_ids
+    sql += " ORDER BY v.posted_at DESC NULLS LAST"
+    if limit:
+        sql += " LIMIT :limit"
+        params["limit"] = limit
+    with engine.begin() as db:
+        ids = db.execute(text(sql), params).scalars().all()
+        frames = db.execute(text("SELECT count(*) FROM frames WHERE source = 'ai' AND elements_at IS NULL"
+                                 " AND video_id = ANY(:ids)"), {"ids": list(ids)}).scalar()
+        queued = sum(bool(enqueue(db, i, kind="elements")) for i in ids)
+    print(f"{queued} of {len(ids)} videos queued for visible elements ({frames} frames,"
+          f" about ${frames * 0.00025:.2f} with Gemini flash-lite; after new videos in the queue)")
+
+
 DYNASTY_PROMPT = """Below is a list of tags from a video library, one per line as "id: name".
 Return the ids of the tags that name a dynasty, royal house or ruling family as a whole
 ("Habsburg", "House of Savoy", "Tudors", "Ming dynasty", "Medici", "Romanovs", "Rothschild family",
@@ -210,6 +233,9 @@ def main() -> None:
     r.add_argument("--all", action="store_true", help="also videos that were analysed already")
     r.add_argument("--with-music", action="store_true",
                    help="only videos with music (to get their song lyrics; about $0.09 each)")
+    el = sub.add_parser("elements", help="List the visible elements in frames of already analysed videos")
+    el.add_argument("--limit", type=int, help="only this many videos (newest first)")
+    el.add_argument("--video", action="append", default=[], help="only this video id (repeatable)")
     d = sub.add_parser("duplicates", help="List identical videos in a Drive folder (read-only)")
     d.add_argument("--folder-id", default=settings.drive_root_folder_id or None)
     args = parser.parse_args()
@@ -229,6 +255,9 @@ def main() -> None:
         return
     if args.command == "reprocess":
         reprocess(args.all, args.with_music)
+        return
+    if args.command == "elements":
+        elements(args.limit, args.video)
         return
     if args.command == "duplicates":
         if not args.folder_id:

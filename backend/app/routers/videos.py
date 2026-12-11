@@ -82,7 +82,7 @@ def list_videos(
 
 
 @router.get("/{video_id}")
-def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depends(require("member"))):
+def get_video(video_id: UUID, db: Connection = Depends(get_db), user: User = Depends(require("member"))):
     video = db.execute(
         text(
             """
@@ -138,13 +138,16 @@ def get_video(video_id: UUID, db: Connection = Depends(get_db), _: User = Depend
     frames = []
     for r in db.execute(
         text(
-            "SELECT id, t_s, has_text, ocr_text, description, screenshot_path, subject, subject_kind FROM frames"
-            " WHERE video_id = :id ORDER BY t_s"
+            "SELECT id, t_s, has_text, ocr_text, description, screenshot_path, subject, subject_kind,"
+            " elements, source, note, added_by, added_by_name, added_at, elements_at IS NOT NULL AS described"
+            " FROM frames WHERE video_id = :id ORDER BY t_s"
         ),
         p,
     ).mappings():
         frame = dict(r)
         frame["screenshot_url"] = _media_url(frame.pop("screenshot_path"))
+        added_by = frame.pop("added_by")
+        frame["can_remove"] = frame["source"] == "member" and (added_by == user.sub or user.has("admin"))
         frames.append(frame)
     result["frames"] = frames
     result["music"] = []

@@ -170,7 +170,7 @@ def mmss(t: float) -> str:
     return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
-def build_chunks(speech: list[tuple[float, float, str]], frames: list[tuple[float, str | None, str | None]],
+def build_chunks(speech: list[tuple[float, float, str]], frames: list[tuple],
                  summary: str | None, window_s: float = 60, max_words: int = 160) -> list[dict]:
     """Text to embed: the transcript in ~1 minute windows, one chunk per frame, and the summary."""
     chunks: list[dict] = []
@@ -188,8 +188,10 @@ def build_chunks(speech: list[tuple[float, float, str]], frames: list[tuple[floa
         words += len(said.split())
     if cur:
         chunks.append({"type": "transcript", "start": cur_start, "end": cur_end, "text": " ".join(cur)})
-    for t, ocr, desc in frames:
-        body = " ".join(x for x in (desc, f"On screen: {ocr}" if ocr else None) if x)
+    for t, ocr, desc, *more in frames:  # (t, ocr, description[, elements])
+        elements = more[0] if more else None
+        body = " ".join(x for x in (desc, f"Visible: {elements}." if elements else None,
+                                    f"On screen: {ocr}" if ocr else None) if x)
         if body:
             chunks.append({"type": "frame", "start": t, "end": t, "text": body})
     if summary:
@@ -486,6 +488,17 @@ def transcribe(ctx: Context) -> None:
 
 # Kinds of "key visuals": notable things worth a screenshot on the detail page.
 # Each subject gets one screenshot per video (its first sighting); there is no limit.
+# What makes a picture findable when nobody says the word: the description names the main thing,
+# this lists the rest, small and background details included.
+ELEMENTS_RULE = """- elements: up to 12 short names of the distinct things visible in the frame, including small,
+  partly hidden or background details someone might search for: objects, symbols and emblems,
+  logos, flags, artworks, statues, buildings, animals, plants, vehicles, notable clothing or
+  jewellery, signs. Be specific when recognisable ("Eye of Providence", "owl statue", "Coca-Cola
+  logo", "Masonic apron", "black cat"); otherwise plain ("candle", "skull", "pyramid painting").
+  Lowercase unless a proper name. Leave out people's names (never from a face), everyday
+  surroundings (person, man, woman, wall, sky, trees, grass, building, street, room, table, chair,
+  plate, screen, clothing in general) and the burned-in subtitles. [] when nothing is notable."""
+
 SUBJECT_KINDS = ["landmark", "statue", "place", "artifact", "artwork", "map", "event", "symbol"]
 
 FRAMES_SCHEMA = {
@@ -502,8 +515,10 @@ FRAMES_SCHEMA = {
                     "description": {"type": "STRING"},
                     "subject": {"type": "STRING"},
                     "subject_kind": {"type": "STRING", "enum": SUBJECT_KINDS + ["none"]},
+                    "elements": {"type": "ARRAY", "items": {"type": "STRING"}},
                 },
-                "required": ["frame", "has_text", "ocr_text", "description", "subject", "subject_kind"],
+                "required": ["frame", "has_text", "ocr_text", "description", "subject", "subject_kind",
+                             "elements"],
             },
         }
     },
@@ -542,7 +557,8 @@ FRAMES_PROMPT = """These are numbered stills from one video. For every frame:
   briefly instead ("Bronze statue of a seated pharaoh"). Use subject "" and subject_kind "none"
   for presenters, interviews, talking heads, crowds, generic scenery or stock footage, logos,
   title cards, and frames that only show text. Never identify a person by their face: people
-  are not subjects."""
+  are not subjects.
+""" + ELEMENTS_RULE
 
 
 # When Gemini declines to copy a frame's text (its recitation check: scripture, lyrics, a famous
@@ -660,7 +676,8 @@ def analyze_frames(ctx: Context) -> None:
     if not ctx.merge:
         shutil.rmtree(shots_dir, ignore_errors=True)
         with engine.begin() as db:
-            db.execute(text("DELETE FROM frames WHERE video_id = :id"), {"id": ctx.id})
+            # Screenshots members added stay (their files are in media/<id>/added).
+            db.execute(text("DELETE FROM frames WHERE video_id = :id AND source = 'ai'"), {"id": ctx.id})
     refused: list[dict] = []
     rows: list[dict] = []
     seen_subjects: set[str] = set()
@@ -681,6 +698,7 @@ def analyze_frames(ctx: Context) -> None:
                 "src": kf.path,  # the screenshot is copied only for rows that are stored
                 "subject": subject if new_subject else None,
                 "kind": kind if new_subject else None,
+                "elements": clean_elements(f.get("elements")),
             })
     if ctx.merge:
         ctx.new_frames, ctx.refused["frames"] = rows, refused
@@ -709,13 +727,25 @@ def insert_frames(rows: list[dict], db=None) -> list[int]:
     """Stores the rows (after save_screenshots); returns their ids in order."""
     if not rows:
         return []
+    rows = [{"elements": None, **r} for r in rows]  # a Tesseract-only row has none
     sql = text("INSERT INTO frames (video_id, t_s, has_text, ocr_text, description, screenshot_path,"
-               " subject, subject_kind) VALUES (:id, :t, :has_text, :ocr, :desc, :shot, :subject, :kind)"
+               " subject, subject_kind, elements, elements_at)"
+               " VALUES (:id, :t, :has_text, :ocr, :desc, :shot, :subject, :kind, :elements, now())"
                " RETURNING id")
     if db is None:
         with engine.begin() as conn:
             return [conn.execute(sql, r).scalar_one() for r in rows]
     return [db.execute(sql, r).scalar_one() for r in rows]
+
+
+def clean_elements(raw) -> str | None:
+    """Gemini's element list as stored: "owl statue, Eye of Providence", without repeats."""
+    seen: dict[str, str] = {}
+    for e in raw if isinstance(raw, list) else []:
+        e = " ".join(str(e).split()).strip(" .,;")[:60]
+        if len(e) >= 2 and e.lower() not in seen:
+            seen[e.lower()] = e
+    return ", ".join(list(seen.values())[:12]) or None
 
 
 def clean_subject(subject, kind) -> tuple[str | None, str | None]:
@@ -1060,7 +1090,8 @@ def summarize_and_tag(ctx: Context) -> None:
             {"id": ctx.id},
         ).all()
         frames = db.execute(
-            text("SELECT t_s, ocr_text, description FROM frames WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
+            text("SELECT t_s, ocr_text, concat_ws(' ', note, description) FROM frames"
+                 " WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
         ).all()
         existing_tags = db.execute(
             text(
@@ -1167,7 +1198,8 @@ def embed(ctx: Context) -> None:
                  " WHERE video_id = :id ORDER BY start_s"), {"id": ctx.id}
         ).all()
         frames = db.execute(
-            text("SELECT t_s, ocr_text, description FROM frames WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
+            text("SELECT t_s, ocr_text, concat_ws(' ', note, description), elements FROM frames"
+                 " WHERE video_id = :id ORDER BY t_s"), {"id": ctx.id}
         ).all()
         summary = db.execute(text("SELECT summary FROM videos WHERE id = :id"), {"id": ctx.id}).scalar()
     chunks = build_chunks([tuple(r) for r in speech], [tuple(r) for r in frames], summary)
@@ -1328,6 +1360,110 @@ def retag_video(video_id) -> None:
     summarize_and_tag(ctx)
     embed(ctx)
     log.info("video %s retagged: %s", ctx.id, ctx.usage)
+
+
+def describe_added(video_id) -> None:
+    """Job kind "describe": screenshots members added (not described yet) get the same Gemini
+    description as the analysis's own frames, a fraction of a cent each; then the embeddings
+    again, so search by meaning finds them."""
+    with engine.connect() as db:
+        rows = db.execute(
+            text("SELECT id, t_s, screenshot_path FROM frames WHERE video_id = :id AND source = 'member'"
+                 " AND elements_at IS NULL ORDER BY t_s"), {"id": str(video_id)}
+        ).all()
+        video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
+    ctx = Context(dict(video))
+    shots = [(r.id, Keyframe(r.t_s, Path(settings.media_dir) / r.screenshot_path)) for r in rows]
+    shots = [(i, kf) for i, kf in shots if kf.path.exists()]
+    by_path = {kf.path: i for i, kf in shots}
+    for b in range(0, len(shots), FRAMES_PER_CALL):
+        for kf, f in _describe_frames([kf for _, kf in shots[b:b + FRAMES_PER_CALL]], ctx.usage):
+            ocr = (f.get("ocr_text") or "").strip()
+            subject, kind = clean_subject(f.get("subject"), f.get("subject_kind"))
+            with engine.begin() as db:
+                db.execute(
+                    text("UPDATE frames SET has_text = :has_text, ocr_text = :ocr, description = :desc,"
+                         " subject = :subject, subject_kind = :kind, elements = :elements, elements_at = now()"
+                         " WHERE id = :fid"),
+                    {"fid": by_path[kf.path], "has_text": bool(f.get("has_text")) and bool(ocr),
+                     "ocr": ocr or None, "desc": (f.get("description") or "").strip() or None,
+                     "subject": subject, "kind": kind, "elements": clean_elements(f.get("elements"))},
+                )
+    embed(ctx)
+    log.info("video %s: %d added screenshots described: %s", ctx.id, len(shots), ctx.usage)
+
+
+ELEMENTS_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "frames": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"frame": {"type": "INTEGER"}, "elements": {"type": "ARRAY", "items": {"type": "STRING"}}},
+                "required": ["frame", "elements"],
+            },
+        }
+    },
+    "required": ["frames"],
+}
+SAME_FRAME_S = 0.05  # keyframe times are exact: the same video gives the same frames
+
+
+def rescan_elements(video_id) -> None:
+    """Job kind "elements": the visible elements for a video analysed before they were listed.
+    Takes the same keyframes again (download, nothing else of the analysis; the exact moment for
+    a frame an older analysis picked differently) and asks only for the elements, so
+    descriptions, translations and corrections stay as they are."""
+    with engine.connect() as db:
+        video = db.execute(text("SELECT * FROM videos WHERE id = :id"), {"id": video_id}).mappings().one()
+        stored = db.execute(
+            text("SELECT id, t_s FROM frames WHERE video_id = :id AND source = 'ai' AND elements_at IS NULL"),
+            {"id": str(video_id)},
+        ).all()
+    if not stored:
+        return
+    ctx = Context(dict(video))
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    try:
+        download(ctx)
+        probe(ctx)
+        extract_keyframes(ctx)
+        pairs = []
+        for row in stored:
+            kf = min(ctx.keyframes, key=lambda k: abs(k.t_s - row.t_s), default=None)
+            if not kf or abs(kf.t_s - row.t_s) > SAME_FRAME_S:
+                # Picked by an older analysis (other settings, or added by a refresh): that moment.
+                path = ctx.work / f"at-{row.id}.jpg"
+                _ffmpeg("-v", "error", "-ss", f"{row.t_s:.3f}", "-i", str(ctx.video_path), "-frames:v", "1",
+                        "-vf", f"scale='min({FRAME_SAVE_WIDTH},iw)':-2", "-q:v", "3", str(path))
+                kf = Keyframe(row.t_s, path) if path.exists() else None
+            if kf:
+                pairs.append((row.id, kf))
+        found = 0
+        for b in range(0, len(pairs), FRAMES_PER_CALL):
+            batch = pairs[b:b + FRAMES_PER_CALL]
+            parts: list[dict | str] = ["These are numbered stills from one video. For every frame:\n\n" + ELEMENTS_RULE]
+            for i, (_, kf) in enumerate(batch, 1):
+                parts.append(f"Frame {i}:")
+                parts.append(gemini.inline(_jpeg_for_gemini(kf.path), "image/jpeg"))
+            try:
+                result = gemini.generate_json(parts, ELEMENTS_SCHEMA, ctx.usage, "elements", media_resolution="MEDIUM")
+            except gemini.GeminiRefused as exc:
+                log.warning("elements: batch at %s refused (%s); skipped", mmss(batch[0][1].t_s), exc)
+                continue
+            got = {f.get("frame"): clean_elements(f.get("elements")) for f in result.get("frames", [])}
+            with engine.begin() as db:
+                for i, (fid, _) in enumerate(batch, 1):
+                    if i in got:
+                        found += bool(got[i])
+                        db.execute(text("UPDATE frames SET elements = :e, elements_at = now() WHERE id = :fid"),
+                                   {"e": got[i], "fid": fid})
+        embed(ctx)
+        log.info("video %s: %d frames looked at, %d with notable elements: %s",
+                 ctx.id, len(pairs), found, ctx.usage)
+    finally:
+        shutil.rmtree(ctx.work, ignore_errors=True)
 
 
 def _now():

@@ -1,16 +1,25 @@
-"""Member contributions: notes (visible to all members) and tags (visible immediately)."""
+"""Member contributions: notes (visible to all members), tags (visible immediately) and
+screenshots of moments the analysis missed."""
 
+import base64
+import binascii
+import io
+import secrets
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app import audit
 from app.auth import User, require
 from app.db import get_db
-from app.schemas import NoteIn, NoteUpdate, TagIn
-from app.services import get_or_create_tag
+from app.config import settings
+from app.schemas import FrameIn, NoteIn, NoteUpdate, TagIn
+from app.services import enqueue, get_or_create_tag
+from app.signing import sign_path
 
 router = APIRouter(prefix="/api", tags=["community"])
 
@@ -18,6 +27,82 @@ router = APIRouter(prefix="/api", tags=["community"])
 def _ensure_video(db: Connection, video_id: UUID) -> None:
     if not db.execute(text("SELECT 1 FROM videos WHERE id = :id AND removed_at IS NULL"), {"id": video_id}).first():
         raise HTTPException(404, "Video not found")
+
+
+# ---- Screenshots --------------------------------------------------------------
+
+SHOT_WIDTH = 1280          # as the analysis's own screenshots
+MAX_ADDED_PER_VIDEO = 60
+
+
+def _decode_image(data_url: str) -> Image.Image:
+    head, _, b64 = data_url.partition(",")
+    if head not in ("data:image/jpeg;base64", "data:image/png;base64"):
+        raise HTTPException(422, "The screenshot must be a JPEG or PNG")
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(b64, validate=True)))
+        if img.format not in ("JPEG", "PNG") or img.width * img.height > 40_000_000:
+            raise HTTPException(422, "The screenshot must be a JPEG or PNG")
+        img.load()
+    except (binascii.Error, UnidentifiedImageError, OSError) as exc:
+        raise HTTPException(422, "That is not a readable image") from exc
+    return img
+
+
+@router.post("/videos/{video_id}/frames", status_code=status.HTTP_201_CREATED)
+def add_frame(video_id: UUID, body: FrameIn, db: Connection = Depends(get_db), user: User = Depends(require("member"))):
+    """Stores a screenshot a member took from the player (re-encoded, so only pixels are kept)
+    and queues its Gemini description; it shows on the video page and in search."""
+    _ensure_video(db, video_id)
+    added = db.execute(text("SELECT count(*) FROM frames WHERE video_id = :id AND source = 'member'"),
+                       {"id": video_id}).scalar()
+    if added >= MAX_ADDED_PER_VIDEO:
+        raise HTTPException(409, f"This video already has {MAX_ADDED_PER_VIDEO} added screenshots")
+    img = _decode_image(body.image).convert("RGB")
+    if img.width > SHOT_WIDTH:
+        img = img.resize((SHOT_WIDTH, round(img.height * SHOT_WIDTH / img.width)), Image.LANCZOS)
+    rel = f"{video_id}/added/{body.t_s:08.1f}-{secrets.token_hex(4)}.jpg"
+    file = Path(settings.media_dir) / rel
+    file.parent.mkdir(parents=True, exist_ok=True)
+    img.save(file, "JPEG", quality=85)
+    note = " ".join((body.note or "").split()) or None
+    row = db.execute(
+        text(
+            """
+            INSERT INTO frames (video_id, t_s, has_text, screenshot_path, source, note, added_by,
+                                added_by_name, added_at)
+            VALUES (:id, :t, false, :path, 'member', :note, :sub, :name, now())
+            RETURNING id
+            """
+        ),
+        {"id": video_id, "t": body.t_s, "path": rel, "note": note, "sub": user.sub, "name": user.name},
+    ).scalar_one()
+    title = db.execute(text("SELECT title FROM videos WHERE id = :id"), {"id": video_id}).scalar()
+    audit.record(db, user, "frame.add", f"{title} at {int(body.t_s) // 60}:{int(body.t_s) % 60:02d}",
+                 video_id=video_id, frame_id=row, note=note)
+    enqueue(db, video_id, kind="describe")
+    return {"id": row, "screenshot_url": sign_path(f"/api/media/{rel}")}
+
+
+@router.delete("/videos/{video_id}/frames/{frame_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_frame(video_id: UUID, frame_id: int, db: Connection = Depends(get_db),
+                 user: User = Depends(require("member"))):
+    """An added screenshot, removed by the member who added it or an admin."""
+    f = db.execute(
+        text("SELECT f.t_s, f.screenshot_path, f.added_by, f.note, v.title FROM frames f"
+             " JOIN videos v ON v.id = f.video_id"
+             " WHERE f.id = :fid AND f.video_id = :vid AND f.source = 'member'"),
+        {"fid": frame_id, "vid": video_id},
+    ).first()
+    if f is None:
+        raise HTTPException(404, "Screenshot not found")
+    if f.added_by != user.sub and not user.has("admin"):
+        raise HTTPException(403, "You can only remove screenshots you added")
+    audit.record(db, user, "frame.remove", f"{f.title} at {int(f.t_s) // 60}:{int(f.t_s) % 60:02d}",
+                 video_id=video_id, frame_id=frame_id, note=f.note)
+    db.execute(text("DELETE FROM frames WHERE id = :id"), {"id": frame_id})
+    (Path(settings.media_dir) / f.screenshot_path).unlink(missing_ok=True)
+    enqueue(db, video_id, kind="describe")  # embeddings again, without it
 
 
 # ---- Notes -------------------------------------------------------------------

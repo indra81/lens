@@ -439,6 +439,31 @@ to the end (its last 8%, or for videos of 10 minutes and more its last 30 second
 started video continues where they left off ("Start from the beginning" goes back); a watched one
 starts at the beginning and offers **Mark as not watched**. Each member only sees their own.
 
+### Screenshots and what they show
+
+The analysis keeps a frame at each scene change (at most one every 2 s, at least one every 20 s;
+up to 5 a minute) and Gemini describes each: one sentence, the text on screen, the key visual, and
+a list of **visible elements** (objects, symbols, logos, artworks, animals, small background
+details). Search covers all of it, so a word nobody says or writes ("owl statue", "cigarette")
+still finds the moment, shown as **Shown** in the results.
+
+- **Add screenshot** (under the player, any member): pause where something is shown that the
+  screenshots miss and add it, with an optional note on what it shows. The browser takes the
+  frame; the server re-encodes it (only pixels are kept) into `media/<video>/added/`, and the
+  worker describes it within a minute or two (job kind `describe`, about $0.001; it goes before
+  every other job). It appears under **Added screenshots** and in search, and stays through a
+  Refresh or Reprocess. The member who added it, or an admin, can remove it; both are in the
+  audit log. At most 60 per video.
+- **Elements for videos analysed earlier:** new and refreshed videos get them automatically;
+  older ones are listed by `make elements` (job kind `elements`): the video is downloaded again
+  and only the elements are asked for, so descriptions, translations and corrections stay. About
+  $0.00025 a frame (≈ $0.01 for a 10-minute video); these jobs run after everything else.
+
+  ```bash
+  make elements ARGS="--limit 3"          # try a few first (newest videos)
+  make elements                           # then the rest; the command prints frames and cost
+  ```
+
 ### Music names
 
 The Music page groups plays of a song by title and artist (capitals don't matter), so two

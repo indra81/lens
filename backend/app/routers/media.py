@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 PASS_HEADERS = ("content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag")
 # <video id>/<file> or <video id>/frames/<file>; no other folders, so no way out of the media dir.
 # Images, and the dubbed audio tracks (dub-<lang>.m4a).
-MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/(frames/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(jpg|jpeg|png|webp|m4a)$")
+MEDIA_PATH = re.compile(r"^[0-9a-f-]{36}/(frames/|added/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(jpg|jpeg|png|webp|m4a)$")
 
 _client: httpx.AsyncClient | None = None
 

@@ -24,6 +24,14 @@ class IngestIn(BaseModel):
     series_folder_id: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class FrameIn(BaseModel):
+    """A screenshot a member took from the player: the moment, what it shows (optional) and the
+    image as a data URL (JPEG or PNG; the site accepts at most 1 MB per request)."""
+    t_s: float = Field(ge=0)
+    note: str | None = Field(default=None, max_length=300)
+    image: str = Field(min_length=100, max_length=1_000_000)
+
+
 class NoteIn(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
     t_s: float | None = Field(default=None, ge=0)

@@ -123,7 +123,7 @@ def _moments(db: Connection, q: str, limit: int) -> list[dict]:
             FROM transcript_segments s, query WHERE s.tsv @@ query.tsq
             UNION ALL
             SELECT f.video_id, f.t_s, CASE WHEN f.has_text THEN 'screen_text' ELSE 'visual' END,
-                   ts_headline('english', coalesce(f.ocr_text, '') || ' ' || coalesce(f.description, ''), query.tsq, {HEADLINE}),
+                   ts_headline('english', concat_ws(' · ', f.note, f.ocr_text, f.subject, f.description, f.elements), query.tsq, {HEADLINE}),
                    ts_rank(f.tsv, query.tsq) * 1.1
             FROM frames f, query WHERE f.tsv @@ query.tsq
             UNION ALL

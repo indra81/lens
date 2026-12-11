@@ -656,3 +656,12 @@ def test_song_key_ignores_case_and_spaces():
 
     assert song_key("  Paint It Black ", "The Rolling Stones") == ("paint it black", "the rolling stones")
     assert song_key("Song", None) == song_key("SONG", "  ") == ("song", "")
+
+
+def test_clean_elements():
+    from worker.pipeline import build_chunks, clean_elements
+
+    assert clean_elements(["Owl statue", " owl statue ", "Eye of Providence.", "x", 7]) == "Owl statue, Eye of Providence"
+    assert clean_elements("not a list") is None and clean_elements([]) is None
+    chunk = build_chunks([], [(1.0, None, "A hall", "owl statue")], None)[0]
+    assert chunk["text"] == "A hall Visible: owl statue."
