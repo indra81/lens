@@ -7,8 +7,8 @@ from sqlalchemy.engine import Connection
 from app import audit
 from app.auth import User, require
 from app.db import get_db
-from app.schemas import SegmentEdit, SummaryEdit, TagMerge, TagPair
-from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, request_refresh
+from app.schemas import SegmentEdit, SongRename, SummaryEdit, TagMerge, TagPair
+from app.services import ANALYSIS_VERSION, OUTDATED, enqueue, request_refresh, song_key
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -113,6 +113,54 @@ def merge_tag(tag_id: int, body: TagMerge, db: Connection = Depends(get_db), use
     )
     db.execute(text("DELETE FROM tags WHERE id = :id"), {"id": tag_id})
     return {"merged_into": body.into_tag_id}
+
+
+@router.post("/music/rename")
+def rename_song(body: SongRename, db: Connection = Depends(get_db), user: User = Depends(require("admin"))):
+    """Renames every play of a song (title + artist, ignoring case). Giving it the name of another
+    song merges the two on the Music page. The correction is remembered, so a later analysis of
+    a video that detects the old name stores the new one."""
+    title = " ".join(body.title.split())
+    artist = " ".join((body.artist or "").split()) or None
+    old_t, old_a = song_key(body.from_title, body.from_artist)
+    new_t, new_a = song_key(title, artist)
+    if not old_t or not new_t:
+        raise HTTPException(422, "A song needs a title")
+    renamed = db.execute(
+        text(
+            "UPDATE music_tracks SET title = :title, artist = :artist"
+            " WHERE lower(trim(title)) = :t AND lower(trim(coalesce(artist, ''))) = :a"
+        ),
+        {"title": title, "artist": artist, "t": old_t, "a": old_a},
+    ).rowcount
+    if not renamed:
+        raise HTTPException(404, "Song not found")
+    old_name = f"{body.from_title} – {body.from_artist}" if body.from_artist else body.from_title
+    new_name = f"{title} – {artist}" if artist else title
+    audit.record(db, user, "music.rename", f"\"{old_name}\" to \"{new_name}\"", plays=renamed)
+    # The new name is right now, so no correction may turn it into something else; earlier
+    # corrections to the old name now lead to the new one.
+    db.execute(text("DELETE FROM music_corrections WHERE from_title = :t AND from_artist = :a"),
+               {"t": new_t, "a": new_a})
+    db.execute(
+        text(
+            "UPDATE music_corrections SET title = :title, artist = :artist"
+            " WHERE lower(trim(title)) = :t AND lower(trim(coalesce(artist, ''))) = :a"
+        ),
+        {"title": title, "artist": artist, "t": old_t, "a": old_a},
+    )
+    if (old_t, old_a) != (new_t, new_a):
+        db.execute(
+            text(
+                "INSERT INTO music_corrections (from_title, from_artist, title, artist, created_by_name)"
+                " VALUES (:t, :a, :title, :artist, :by)"
+                " ON CONFLICT (from_title, from_artist) DO UPDATE"
+                " SET title = EXCLUDED.title, artist = EXCLUDED.artist,"
+                "     created_by_name = EXCLUDED.created_by_name, created_at = now()"
+            ),
+            {"t": old_t, "a": old_a, "title": title, "artist": artist, "by": user.name},
+        )
+    return {"renamed": renamed, "title": title, "artist": artist}
 
 
 # Same kind or not: "Alien" (topic) and "Aliens" (other) are still the same tag.

@@ -48,6 +48,14 @@ class TagMerge(BaseModel):
     into_tag_id: int
 
 
+class SongRename(BaseModel):
+    """A song on the Music page (its current title and artist) and the name it should have."""
+    from_title: str = Field(min_length=1, max_length=300)
+    from_artist: str | None = Field(default=None, max_length=300)
+    title: str = Field(min_length=1, max_length=300)
+    artist: str | None = Field(default=None, max_length=300)
+
+
 class TagPair(BaseModel):
     tag_a: int
     tag_b: int

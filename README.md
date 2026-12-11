@@ -439,6 +439,14 @@ to the end (its last 8%, or for videos of 10 minutes and more its last 30 second
 started video continues where they left off ("Start from the beginning" goes back); a watched one
 starts at the beginning and offers **Mark as not watched**. Each member only sees their own.
 
+### Music names
+
+The Music page groups plays of a song by title and artist (capitals don't matter), so two
+spellings ("Paint It Black", "Paint It, Black") show as two songs. Admins fix that with the pencil
+on a song: the new name changes every play of it, and the exact name of another song merges the
+two (the dialog says so before saving). The correction is kept (`music_corrections`), so a
+Refresh or Reprocess that detects the old name stores the new one. Each rename is in the audit log.
+
 ### Map
 
 The **Map** tab shows the place and landmark topics on a world map (Leaflet, with OpenStreetMap's

@@ -341,6 +341,10 @@ export const api = {
   addNote: (videoId: string, body: string, t_s?: number) => request<Note>('POST', `/api/videos/${videoId}/notes`, { body, t_s }),
   deleteNote: (noteId: number) => request<void>('DELETE', `/api/notes/${noteId}`),
   music: () => request<Song[]>('GET', '/api/music'),
+  renameSong: (from: { title: string; artist: string | null }, title: string, artist: string | null) =>
+    request<{ renamed: number }>('POST', '/api/admin/music/rename', {
+      from_title: from.title, from_artist: from.artist, title, artist,
+    }),
   timeline: (o: { from?: number; to?: number; tag?: string } = {}) => {
     const q = new URLSearchParams()
     if (o.from != null) q.set('from', String(o.from))

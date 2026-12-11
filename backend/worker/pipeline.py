@@ -28,7 +28,9 @@ from app import refusals
 from app.config import settings
 from app.db import engine
 from app import translate
-from app.services import ANALYSIS_VERSION, clean_tag_name, delete_unused_tags, get_or_create_tag, slugify
+from app.services import (
+    ANALYSIS_VERSION, clean_tag_name, corrected_song, delete_unused_tags, get_or_create_tag, slugify,
+)
 from worker import gemini
 from worker import speech
 
@@ -750,6 +752,9 @@ def identify_music(ctx: Context) -> None:
                    "album": None, "release_group": None, "source": "gemini", "confidence": None}
         else:
             continue
+        # A name an admin corrected on the Music page wins (before the album lookup, which uses it).
+        with engine.connect() as db:
+            row["title"], row["artist"] = corrected_song(db, row["title"], row["artist"])
         shop = _itunes_search(row["title"], row["artist"]) or {}
         row["album"] = shop.get("album") or row["album"]
         row["id"] = ctx.id

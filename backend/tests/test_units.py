@@ -649,3 +649,10 @@ def test_valid_location():
     assert valid_location({"on_earth": True}) is None                            # no numbers
     assert valid_location({"on_earth": True, "lat": 0, "lon": 0}) is None        # a placeholder
     assert valid_location({"on_earth": True, "lat": 95, "lon": 10}) is None
+
+
+def test_song_key_ignores_case_and_spaces():
+    from app.services import song_key
+
+    assert song_key("  Paint It Black ", "The Rolling Stones") == ("paint it black", "the rolling stones")
+    assert song_key("Song", None) == song_key("SONG", "  ") == ("song", "")

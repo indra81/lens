@@ -198,6 +198,22 @@ def upsert_video(
     return video, created
 
 
+def song_key(title: str | None, artist: str | None) -> tuple[str, str]:
+    """How the Music page tells songs apart: title and artist, ignoring case and outer spaces
+    (the same as lower(trim(...)) in its SQL)."""
+    return (title or "").strip().lower(), (artist or "").strip().lower()
+
+
+def corrected_song(db: Connection, title: str, artist: str | None) -> tuple[str, str | None]:
+    """The name an admin gave this song on the Music page, or the name as detected."""
+    t, a = song_key(title, artist)
+    row = db.execute(
+        text("SELECT title, artist FROM music_corrections WHERE from_title = :t AND from_artist = :a"),
+        {"t": t, "a": a},
+    ).first()
+    return (row.title, row.artist) if row else (title, artist)
+
+
 def get_or_create_tag(db: Connection, name: str, kind: str = "topic") -> dict:
     """The tag with this name (any capitalisation), the tag it was merged into, or a new one."""
     name = clean_tag_name(name)

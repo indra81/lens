@@ -3,8 +3,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, formatTime, type Song } from '../api'
+import { currentUser } from '../auth'
 
 const route = useRoute()
+const isAdmin = currentUser().isAdmin
 const router = useRouter()
 
 const songs = ref<Song[]>([])
@@ -46,6 +48,53 @@ function toggle(s: Song) {
   if (next.has(k)) next.delete(k)
   else next.add(k)
   expanded.value = next
+}
+
+// Admins: rename a song; the name of another song merges the two (and is remembered for
+// later analyses).
+const editing = ref<Song | null>(null)
+const newTitle = ref('')
+const newArtist = ref<string | null>(null)
+const saving = ref(false)
+const editError = ref('')
+const notice = ref('')
+const allArtists = computed(() =>
+  [...new Set(songs.value.map((s) => s.artist).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b)),
+)
+const sameKey = (t: string | null, a: string | null) => `${(t ?? '').trim().toLowerCase()}|${(a ?? '').trim().toLowerCase()}`
+const mergesWith = computed(() => {
+  if (!editing.value || !newTitle.value?.trim()) return null
+  const k = sameKey(newTitle.value, newArtist.value)
+  if (k === sameKey(editing.value.title, editing.value.artist)) return null
+  return songs.value.find((s) => sameKey(s.title, s.artist) === k) ?? null
+})
+const unchanged = computed(
+  () => !!editing.value && newTitle.value?.trim() === editing.value.title && (newArtist.value?.trim() || null) === editing.value.artist,
+)
+
+function startEdit(s: Song) {
+  editing.value = s
+  newTitle.value = s.title
+  newArtist.value = s.artist
+  editError.value = ''
+}
+
+async function saveEdit() {
+  const s = editing.value
+  if (!s || !newTitle.value?.trim()) return
+  saving.value = true
+  editError.value = ''
+  try {
+    const into = mergesWith.value
+    await api.renameSong(s, newTitle.value.trim(), newArtist.value?.trim() || null)
+    songs.value = await api.music()
+    notice.value = into ? `Merged into “${into.title}”.` : `Renamed to “${newTitle.value.trim()}”.`
+    editing.value = null
+  } catch (e) {
+    editError.value = String(e)
+  } finally {
+    saving.value = false
+  }
 }
 
 onMounted(async () => {
@@ -113,6 +162,14 @@ onMounted(async () => {
                 {{ s.videos.length }} {{ s.videos.length === 1 ? 'video' : 'videos' }}
               </v-chip>
               <v-btn
+                v-if="isAdmin"
+                icon="mdi-pencil-outline"
+                size="x-small"
+                variant="text"
+                title="Rename or merge this song"
+                @click="startEdit(s)"
+              />
+              <v-btn
                 v-if="s.musicbrainz_url"
                 :href="s.musicbrainz_url"
                 target="_blank"
@@ -167,6 +224,32 @@ onMounted(async () => {
       </v-card>
     </v-col>
   </v-row>
+
+  <v-dialog :model-value="!!editing" max-width="480" @update:model-value="(v) => !v && (editing = null)">
+    <v-card v-if="editing" title="Rename song">
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-4">
+          Changes the name in all {{ editing.videos.length }} {{ editing.videos.length === 1 ? 'video' : 'videos' }}.
+          Give it the exact name of another song to merge the two. Later analyses use the new name too.
+        </p>
+        <v-text-field v-model="newTitle" label="Title" autofocus @keyup.enter="saveEdit" />
+        <v-combobox v-model="newArtist" :items="allArtists" label="Artist" clearable />
+        <v-alert v-if="mergesWith" type="info" variant="tonal" density="compact" class="mt-1">
+          Merges with “{{ mergesWith.title }}”{{ mergesWith.artist ? ` by ${mergesWith.artist}` : '' }}
+          ({{ mergesWith.videos.length }} {{ mergesWith.videos.length === 1 ? 'video' : 'videos' }}).
+        </v-alert>
+        <v-alert v-if="editError" type="error" variant="tonal" density="compact" class="mt-2">{{ editError }}</v-alert>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" @click="editing = null">Cancel</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!newTitle?.trim() || unchanged" @click="saveEdit">
+          {{ mergesWith ? 'Merge' : 'Rename' }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+  <v-snackbar :model-value="!!notice" :timeout="4000" @update:model-value="(v) => !v && (notice = '')">{{ notice }}</v-snackbar>
 </template>
 
 <style scoped>
