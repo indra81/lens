@@ -204,7 +204,12 @@ def import_dates(data: bytes, apply: bool) -> None:
         print(f"  {len(changed)} videos already have another upload date, which changes:")
         for vid, d, t in changed:
             print(f"    {current[vid].uploaded_on} -> {d}  {t!r}")
-    print(f"{len(changes)} videos get a new upload date ({len(changes) - len(changed)} had none)"
+    first = [(vid, d, t) for vid, d, t in changes if not current[vid].uploaded_on]
+    if first:
+        print(f"  {len(first)} videos get their first upload date:")
+        for _, d, t in sorted(first, key=lambda c: c[1]):
+            print(f"    {d}  {t!r}")
+    print(f"{len(changes)} videos get a new upload date ({len(first)} had none)"
           + ("" if apply else " (nothing changed: add --apply)"))
     if apply and changes:
         with engine.begin() as db:
